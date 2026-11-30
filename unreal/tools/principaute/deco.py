@@ -49,6 +49,8 @@ cC=smooth_line(MK['Tabac']+10, MK['Piscine 2']+24)
 A=left_off(cA,D_of)[::4]; B=left_off(cB,D_of)[::4]; C=left_off(cC,D_of)[::4]
 NE=[EN(*p) for p in [(6000,5700),(1700,1250),(1250,800),(1060,600),(985,530)]]
 SQ=[EN(*p) for p in [(110,-215),(230,-250),(380,-258),(520,-238),(610,-195),(650,-168)]]
+# vrai tracé : la Rascasse déborde vers l'est ; le quai sud part de l'extérieur du virage
+_ri=(MK['Rascasse']+10)%N; SQ=[lat(_ri,-(WL[_ri]+9))]+[p for p in SQ[1:] if clear_of_track(*p,8)]
 ROCK=[EN(*p) for p in [(690,-230),(665,-360),(570,-570),(330,-650),(60,-690),(-250,-660),(-600,-720)]]
 FAR=[EN(*p) for p in [(-5000,-5000),(-2000,-9500),(4000,-9000),(9000,-3000),(9500,3000)]]
 water=NE+A+B+C+SQ+ROCK+FAR
@@ -70,7 +72,8 @@ def inland(x,z): return (x-p0[0])*nrm[0]+(z-p0[1])*nrm[1]
 def on_rock(x,z,m=1.0):
     u=(x-RK[0])/430; v=(z-RK[1])/140; return u*u+v*v<m
 # zones réservées (est, nord)
-PAD=[EN(*p) for p in [(8,-232),(8,218),(78,218),(78,95),(205,95),(198,58),(88,-196),(42,-236)]]
+# entre la ligne droite et la piscine (stands) : de Tabac à Sainte-Dévote par la Rascasse et la ligne
+PAD=[(X[i%N],Z[i%N]) for i in range(MK['Tabac'],MK['Sainte-Dévote']+N+1 if MK['Sainte-Dévote']<MK['Tabac'] else MK['Sainte-Dévote']+1,3)]
 reserved=[PAD]
 def in_reserved(x,z): return any(pip(x,z,p) for p in reserved)
 occ=Occ()
@@ -87,7 +90,13 @@ def k_of(name): return MK[name]
 def wrap(k): return k%N
 # --- monuments
 LM=[]
-def landmark(name,k,side,setback,depth,scale=1.0,dyaw=0.0):
+def landmark(name,k,side,setback,depth,scale=1.0,dyaw=0.0,foot=None):
+    if foot:   # emprise (largeur, profondeur) : premier essai (décalage, côté) qui ne touche pas la piste
+        for dk,sd in sorted([(d,sd) for d in range(-48,61,6) for sd in (side,-side)],key=lambda q:abs(q[0])+(30 if q[1]!=side else 0)):
+            i=wrap(k+dk); s=1 if sd>0 else -1; lat_=(WR[i] if s>0 else WL[i])+setback+depth/2
+            x,z=lat(i,s*lat_); yaw=math.atan2(TZ[i],-TX[i]) if s>0 else math.atan2(-TZ[i],TX[i])
+            c=rect(x,z,yaw,*foot); grid=[(c[0][0]+(c[1][0]-c[0][0])*u+(c[3][0]-c[0][0])*v, c[0][1]+(c[1][1]-c[0][1])*u+(c[3][1]-c[0][1])*v) for u in (0,.25,.5,.75,1) for v in (0,.25,.5,.75,1)]
+            if all(clear_of_track(px,pz,3) for px,pz in grid): k,side=k+dk,sd; break
     i=wrap(k); s=1 if side>0 else -1
     lat_=(WR[i] if s>0 else WL[i])+setback+depth/2
     x,z=lat(i,s*lat_)
@@ -95,9 +104,9 @@ def landmark(name,k,side,setback,depth,scale=1.0,dyaw=0.0):
     LM.append([name,round(x,1),round(z,1),round(yaw+dyaw,3),scale])
     return x,z,yaw
 # casino (dehors du virage du casino, à gauche) ; grand hôtel à l'extérieur de Massenet (droite)
-cx,cz,cy=landmark('casino',k_of('Casino')+14,-1,9,42)
+cx,cz,cy=landmark('casino',k_of('Casino')+14,-1,9,42,foot=(74,46))
 occ.add(rect(cx,cz,cy,74,46))
-hx,hz,hy=landmark('hotel',k_of('Massenet')+20,1,6,30)
+hx,hz,hy=landmark('hotel',k_of('Massenet')+20,1,6,30,foot=(70,32))
 occ.add(rect(hx,hz,hy,70,32))
 # jardin du casino (intérieur du virage)
 gi=wrap(k_of('Casino')+8); gx,gz=lat(gi,WR[gi]+30)
@@ -123,8 +132,17 @@ for k in range(TUN[0]+6, TUN[0]+110, 12):
     poly=rect(x,z,yaw,30,26); occ.add(poly)
     B_OUT.append([round(x,1),round(z,1),round(yaw,3),30,26,round(24+6*math.sin(k*0.07),1),1,round(Y[i]+6.6,2)])
 # --- façades le long de la piste
+# zones de façades écrites pour le tracé dessiné (1644 échantillons) : on y ramène k par les repères de virage
+MK_DESSIN={'Sainte-Dévote':110,'Beau Rivage':160,'Massenet':382,'Casino':443,'Mirabeau':590,'Épingle':666,'Mirabeau bas':714,'Portier':757,
+ 'Tunnel':822,'Chicane':1113,'Quai':1136,'Tabac':1245,'Piscine':1317,'Piscine 2':1394,'Rascasse':1440,'Noghès':1473,'ligne':1594}
+def k_dessin(k):
+    ks=sorted(MK_DESSIN,key=lambda a:MK[a]); ks=[(MK[a],MK_DESSIN[a]) for a in ks]
+    ks=[(ks[-1][0]-N,ks[-1][1]-1644)]+ks+[(ks[0][0]+N,ks[0][1]+1644)]
+    for (a,oa),(b,ob) in zip(ks,ks[1:]):
+        if a<=k<b: return int(oa+(ob-oa)*(k-a)/(b-a))%1644
+    return k
 def zone(k,s):
-    k=wrap(k)
+    k=k_dessin(wrap(k))
     if k>=1555 or k<200: return (18,42,(0.55,0.45,0)) if s<0 else None
     if k<240: return (16,30,(0.6,0.4,0))
     if k<480: return (16,36,(0.5,0.5,0)) if s<0 else (24,58,(0.25,0.55,0.2))
@@ -219,8 +237,9 @@ moor(B,14,34,0.15); moor(C,12,26,0.3)
 moor([EN(*p) for p in [(110,-212),(230,-247),(380,-255),(520,-235),(610,-192)]][::-1],16,40,0.1)
 # pontons au milieu du bassin (est-ouest), yachts des deux côtés
 PON=[]
-for n0 in (-10,-75,-140,-200):
+for n0 in (125,60,-10,-75,-140,-200):
     a=EN(255,n0); b=EN(560,n0+10)
+    if not all(inside(*q) and clear_of_track(*q,25) for q in (a,b,((a[0]+b[0])/2,(a[1]+b[1])/2))): continue
     PON.append([round(a[0],1),round(a[1],1),round(b[0],1),round(b[1],1)])
     for side in (1,-1):
         L0=math.hypot(b[0]-a[0],b[1]-a[1]); tx=(b[0]-a[0])/L0; tz=(b[1]-a[1])/L0
