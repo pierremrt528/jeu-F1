@@ -42,14 +42,14 @@ static FAutoConsoleCommandWithWorldAndArgs GCineTestCmd(TEXT("GPM.TestCine"), TE
 			{
 				if (St->Shot < N && GM->CineT >= At[St->Shot]) { Shot(FString::Printf(TEXT("%s%d"), Prefix, St->Shot)); St->Shot++; }
 			};
-			static const float IntroAt[4] = { 1.7f, 5.1f, 8.3f, 11.2f };
+			static const float IntroAt[5] = { 3.6f, 7.7f, 11.1f, 14.3f, 16.4f };   // fiche du circuit, drone, grille, casque, aileron
 			static const float PodiumAt[3] = { 1.4f, 4.2f, 7.2f };
 			static const float CrownAt[3] = { 1.5f, 4.5f, 7.6f };
 			static const float SignAt[2] = { 1.2f, 3.4f };
 			if (St->Step == 0)
 			{
 				if (GM->Phase == EP::Prerace) { GM->Go(false); return; }
-				if (GM->Cine == EC::Intro) { Shoot(TEXT("C"), IntroAt, 4); return; }
+				if (GM->Cine == EC::Intro) { Shoot(TEXT("C"), IntroAt, 5); return; }
 				if (GM->Phase == EP::Lights || GM->Phase == EP::Race) { St->Step = 1; St->Shot = 0; }
 				return;
 			}

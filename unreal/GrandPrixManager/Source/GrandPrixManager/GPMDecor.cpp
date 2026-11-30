@@ -33,7 +33,12 @@ void AGPMScenery::LoadDecor()
 	UGPMDataSubsystem* Data = GI ? GI->GetSubsystem<UGPMDataSubsystem>() : nullptr;
 	static const TCHAR* Names[] = { TEXT("garage"), TEXT("motorhome"), TEXT("panneau"), TEXT("commissaires"), TEXT("pneus"), TEXT("camera"), TEXT("projecteur"),
 		TEXT("pilier"), TEXT("tablier"), TEXT("imm-verre-8"), TEXT("imm-verre-16"), TEXT("imm-verre-32"), TEXT("imm-logements-5"), TEXT("imm-logements-10"),
-		TEXT("imm-logements-18"), TEXT("imm-ancien-3"), TEXT("imm-ancien-5"), TEXT("imm-ancien-8") };
+		TEXT("imm-logements-18"), TEXT("imm-ancien-3"), TEXT("imm-ancien-5"), TEXT("imm-ancien-8"),
+		// Circuit de Principauté : bateaux, monuments, lampadaires (tools/principaute/models.py) et immeubles texturés (immeubles.py)
+		TEXT("yacht"), TEXT("voilier"), TEXT("casino"), TEXT("palais"), TEXT("lampadaire"),
+		TEXT("be-m-4"), TEXT("be-m-6"), TEXT("be-m-8"), TEXT("be-t-2"), TEXT("be-t-3"), TEXT("be-t-5"), TEXT("be-t-7"),
+		TEXT("res-6"), TEXT("res-10"), TEXT("res-16"), TEXT("res-24"),
+		TEXT("bur-c-8"), TEXT("bur-c-14"), TEXT("bur-c-22"), TEXT("bur-s-8"), TEXT("bur-s-14"), TEXT("bur-s-22") };
 	for (const TCHAR* Name : Names)
 	{
 		const TSharedPtr<FJsonValue> V = Data ? Data->GetRaw(TEXT("decor"), Name) : nullptr;
@@ -51,6 +56,14 @@ void AGPMScenery::LoadDecor()
 		}
 		for (const TSharedPtr<FJsonValue>& X : *I) { const int32 Ix = int32(X->AsNumber()); if (Ix >= 0 && Ix < NV) M.I.Add(Ix); }
 		M.I.SetNum(M.I.Num() / 3 * 3);
+		const TArray<TSharedPtr<FJsonValue>>* Tx = nullptr;
+		if (O->TryGetArrayField(TEXT("T"), Tx) && Tx->Num() >= NV)
+			for (int32 v = 0; v < NV; ++v) M.T.Add(uint8((*Tx)[v]->AsNumber()));
+		if (NV > 0)
+		{
+			M.Lo = M.Hi = M.P[0];
+			for (const FVector3f& Q : M.P) { M.Lo = FVector3f::Min(M.Lo, Q); M.Hi = FVector3f::Max(M.Hi, Q); }
+		}
 		double Ad = -1;
 		O->TryGetNumberField(TEXT("ad"), Ad);
 		M.Ad = int32(Ad);
@@ -241,6 +254,8 @@ void AGPMScenery::BuildDecorMeshes()
 		Mat->SetScalarParameterValue(TEXT("Metal"), 0.f);
 		Mat->SetScalarParameterValue(TEXT("Spec"), 0.5f);
 	}
+	// immeubles texturés (enduit, fenêtres, balcons, boutiques, murs-rideaux, tuiles) : M_GPM_Decor (Tools/gpm_assets.py)
+	UMaterialInterface* TexMat = Mat ? GPMArt::Material(TEXT("M_GPM_Decor")) : nullptr;
 	int32 Total = 0;
 	for (const TPair<FString, TArray<FDecorItem>>& E : DecorItems)
 		for (const FDecorItem& It : E.Value)
@@ -258,7 +273,10 @@ void AGPMScenery::BuildDecorMeshes()
 		for (const TPair<int64, TArray<FDecorItem>>& Grp : Groups)
 		{
 		TArray<FVector> V, Nrm; TArray<FLinearColor> Col; TArray<int32> Idx;
+		TArray<FVector2D> UV0, UV1;
+		const bool bTex = TexMat && M->T.Num() == M->P.Num();
 		V.Reserve(M->P.Num() * Grp.Value.Num()); Nrm.Reserve(V.Max()); Col.Reserve(V.Max()); Idx.Reserve(M->I.Num() * Grp.Value.Num());
+		if (bTex) { UV0.Reserve(V.Max()); UV1.Reserve(V.Max()); }
 		// sommets des faces publicitaires (triangles à partir de Ad) : couleur de la marque
 		TArray<bool> IsAd; IsAd.SetNumZeroed(M->P.Num());
 		if (M->Ad >= 0) for (int32 k = M->Ad; k < M->I.Num(); ++k) IsAd[M->I[k]] = true;
@@ -279,6 +297,26 @@ void AGPMScenery::BuildDecorMeshes()
 				FLinearColor Cl = IsAd[v] || K == 11 ? Hex(AdPal[FMath::Abs(It.Ad + v / 64) % 8]) : K == 0 ? It.Col : Hex(DecorPal[K & 15]);
 				Cl.A = Mat ? Rough(K) : 1.f;
 				Col.Add(Cl);
+				if (bTex)
+				{
+					// UV0 en travées × étages : chaque façade a un nombre entier de travées (~3,2 m, fenêtres jamais coupées
+					// aux angles), un étage = 3,4 m du modèle (mis à l'échelle avec l'immeuble) ; tuiles : 2,5 m par motif
+					uint8 Ty = M->T[v];
+					if (!It.bShops && (Ty == 1 || Ty == 2)) Ty += 5;   // 6, 7 : mêmes atlas sans boutiques au rez-de-chaussée
+					const bool bAlongZ = FMath::Abs(M->N[v].X) > FMath::Abs(M->N[v].Z);   // façade tournée vers ±x : elle s'étend en z
+					const float Lo = bAlongZ ? M->Lo.Z : M->Lo.X, Hi = bAlongZ ? M->Hi.Z : M->Hi.X;
+					const float Pa = bAlongZ ? M->P[v].Z : M->P[v].X;
+					FVector2D U(0.f, 0.f);
+					if (Ty == 5) U = FVector2D(Pa * (bAlongZ ? It.Sz : It.Sx) / 2.5f, -M->P[v].Y * It.Sy * 1.74f / 2.5f);
+					else if (Ty > 0)
+					{
+						const float Wm = (Hi - Lo) * (bAlongZ ? It.Sz : It.Sx);
+						const float Bays = FMath::Max(1.f, FMath::RoundToFloat(Wm / (Ty == 3 || Ty == 4 ? 3.f : 3.2f)));
+						U = FVector2D(64.f + (Pa - Lo) / FMath::Max(0.01f, Hi - Lo) * Bays, FMath::Max(0.f, M->P[v].Y) / 3.4f);
+					}
+					UV0.Add(U);
+					UV1.Add(FVector2D(float(Ty), 0.f));
+				}
 			}
 			for (int32 k = 0; k + 2 < M->I.Num(); k += 3)
 			{
@@ -293,9 +331,17 @@ void AGPMScenery::BuildDecorMeshes()
 		PM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		PM->CastShadow = E.Key == TEXT("garage") || E.Key == TEXT("motorhome") || E.Key == TEXT("tablier") || (bBigShadows && bDeco && E.Key != TEXT("lampadaire"));
 		PM->bAffectDistanceFieldLighting = false;
-		PM->CreateMeshSection_LinearColor(0, V, Idx, Nrm, TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
-		PM->SetMaterial(0, Mat ? static_cast<UMaterialInterface*>(Mat) : VertexMat.Get());
-		PM->SetCullDistance(E.Key.StartsWith(TEXT("imm-")) ? 0.f : 180000.f);
+		if (bTex)
+		{
+			PM->CreateMeshSection_LinearColor(0, V, Idx, Nrm, UV0, UV1, TArray<FVector2D>(), TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
+			PM->SetMaterial(0, TexMat);
+		}
+		else
+		{
+			PM->CreateMeshSection_LinearColor(0, V, Idx, Nrm, TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
+			PM->SetMaterial(0, Mat ? static_cast<UMaterialInterface*>(Mat) : VertexMat.Get());
+		}
+		PM->SetCullDistance(E.Key.StartsWith(TEXT("imm-")) || bTex || E.Key == TEXT("casino") || E.Key == TEXT("palais") ? 0.f : 180000.f);
 		PM->RegisterComponent();
 		DecorMeshes.Add(PM);
 		DecoMeshNames.Add(E.Key);

@@ -44,9 +44,11 @@ private:
 
 public:
 	/** Décor modélisé dans Blender (decor.js du jeu web, Content/Data/decor.json), repère du jeu web (m). */
-	struct FDecorModel { TArray<FVector3f> P, N; TArray<uint8> K; TArray<int32> I; int32 Ad = -1; };
+	/** Modèle : sommets, normales, couleur de palette, triangles ; T = texture de chaque sommet (immeubles texturés :
+	 *  1 atlas ancien, 2 atlas moderne, 3-4 murs-rideaux, 5 tuiles), Lo/Hi = boîte englobante (travées entières par façade). */
+	struct FDecorModel { TArray<FVector3f> P, N; TArray<uint8> K, T; TArray<int32> I; int32 Ad = -1; FVector3f Lo = FVector3f::ZeroVector, Hi = FVector3f::ZeroVector; };
 	/** Une instance : position (repère web, m), angle autour de la verticale, échelle, teinte, panneau publicitaire. */
-	struct FDecorItem { float X = 0, Y = 0, Z = 0, Ry = 0, Sx = 1, Sy = 1, Sz = 1; FLinearColor Col = FLinearColor::White; int32 Ad = 0; };
+	struct FDecorItem { float X = 0, Y = 0, Z = 0, Ry = 0, Sx = 1, Sy = 1, Sz = 1; FLinearColor Col = FLinearColor::White; int32 Ad = 0; bool bShops = true; };
 private:
 	TMap<FString, FDecorModel> DecorModels;
 	TMap<FString, TArray<FDecorItem>> DecorItems;   // instances à fusionner, par modèle

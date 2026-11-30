@@ -604,6 +604,7 @@ void AGPMGameMode::StartRace()
 		Phase = EPhase::Intro;
 		CineTitle = T->Name;
 		CineSub = bCareer && Season ? FString::Printf(TEXT("Grand Prix %d / %d · %d tours"), Season->Round() + 1, Season->NumRounds(), TotalLaps) : FString::Printf(TEXT("Course solo · %d tours"), TotalLaps);
+		BuildTrackCard(T);
 		StartCine(ECine::Intro);
 	}
 }
@@ -854,7 +855,7 @@ void AGPMGameMode::AutoCapture(float Dt)
 	float Wait = 1.5f;
 	if (Phase == EPhase::Race) { Wait = 12.f; if (CapT > 45.f) { Name += TEXT("2"); Wait = 45.f; } }
 	else if (Phase == EPhase::Quali) Wait = 8.f;
-	else if (Phase == EPhase::Intro || Phase == EPhase::Outro) Wait = 3.f;
+	else if (Phase == EPhase::Intro || Phase == EPhase::Outro) Wait = Phase == EPhase::Intro ? 4.2f : 3.f;   // intro : fiche du circuit entièrement dessinée
 	if (Phase == EPhase::Setup) Name += FString::FromInt(SetupStep + 1);
 	float At = CapT;
 	if (RoomCine())

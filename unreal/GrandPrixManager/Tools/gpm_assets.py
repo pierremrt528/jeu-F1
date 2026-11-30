@@ -5,7 +5,7 @@ import os
 import traceback
 import unreal
 
-VERSION = 5
+VERSION = 6
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(TOOLS)
 TEX_SRC = os.path.join(TOOLS, "Textures")
@@ -316,6 +316,128 @@ def make_clouds(tex, alpha):
     finish(mat)
 
 
+def make_sky_photo(tex, rain):
+    """Ciel photo (HDRI Poly Haven CC0 ramené en image 4096 × 1024, de +90° à −6°) sur le dôme du circuit : UV
+    équirectangulaires calculées par le jeu (le soleil de la photo est aligné sur celui du thème). Gloom = pluie (vers
+    la photo du ciel couvert), bas du ciel fondu dans la couleur du brouillard (Fog) pour un horizon sans raccord."""
+    mat = material("M_GPM_SkyPhoto")
+    setp(mat, "shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    setp(mat, "two_sided", True)
+    uv = node(mat, unreal.MaterialExpressionTextureCoordinate, -1500, 0)
+    sky = node(mat, unreal.MaterialExpressionTextureSampleParameter2D, -1200, -200, parameter_name="Tex", texture=tex)
+    link(uv, "", sky, "UVs")
+    wet = node(mat, unreal.MaterialExpressionTextureSampleParameter2D, -1200, 100, parameter_name="Rain", texture=rain)
+    link(uv, "", wet, "UVs")
+    gloom = scalar(mat, "Gloom", 0.0, -1200, 380)
+    wet2 = mul(mat, wet, "RGB", scalar(mat, "RainBright", 1.2, -1200, 260), "", -950, 120)
+    c = lerp(mat, sky, "RGB", wet2, "", gloom, "", -750, -60)
+    g85 = mul(mat, gloom, "", const(mat, 0.85, -1100, 520), "", -950, 540)
+    fogc = lerp(mat, vector(mat, "Fog", (0.7, 0.75, 0.8), -950, 300), "", vector(mat, "Grey", (0.33, 0.35, 0.38), -950, 420), "",
+                g85, "", -750, 360)
+    # v = 0,88 (≈ 5° au-dessus de l'horizon) → 0,96 (horizon) : le ciel se fond dans le brouillard
+    v = node(mat, unreal.MaterialExpressionComponentMask, -1300, 650, r=False, g=True, b=False, a=False)
+    link(uv, "", v, "")
+    vs = node(mat, unreal.MaterialExpressionAdd, -1150, 650)
+    link(v, "", vs, "A")
+    vs.set_editor_property("const_b", -0.88)
+    vm = mul(mat, vs, "", const(mat, 12.5, -1150, 780), "", -1000, 650)
+    fade0 = node(mat, unreal.MaterialExpressionSaturate, -850, 650)
+    link(vm, "", fade0, "")
+    fade = mul(mat, fade0, "", scalar(mat, "Haze", 0.85, -850, 780), "", -700, 650)
+    col = lerp(mat, c, "", fogc, "", fade, "", -500, 100)
+    output(mul(mat, col, "", scalar(mat, "Bright", 1.0, -500, 300), "", -300, 100), "", MP.MP_EMISSIVE_COLOR)
+    finish(mat)
+
+
+DECOR_HLSL = r"""
+float t = floor(UV1.x + 0.5);
+float3 vc = VC.rgb;
+float3 col = vc;
+float rough = VA;
+float2 dX = ddx(UV0);
+float2 dY = ddy(UV0);
+if (t > 0.5)
+{
+    float4 s;
+    if (t < 2.5 || t > 5.5)
+    {
+        // atlas 4 x 4 : une case = une travee x un etage ; rangee 0 = rez-de-chaussee (boutiques), 1-3 = etages (en boucle),
+        // decalage d'une travee par etage pour casser les colonnes identiques ; 6-7 = memes atlas sans boutiques
+        bool shops = t < 2.5;
+        float fl = floor(UV0.y);
+        float fy = UV0.y - fl;
+        float r = (shops && fl < 0.5) ? 0.0 : 1.0 + fmod(shops ? fl - 1.0 : fl, 3.0);
+        float bx = floor(UV0.x);
+        float c = fmod(bx + fl * 3.0, 4.0);
+        float2 uvA = float2((c + UV0.x - bx) * 0.25, (4.0 - r - fy) * 0.25);
+        float4 sa = Texture2DSampleGrad(Ancien, AncienSampler, uvA, dX * 0.25, dY * 0.25);
+        float4 sm = Texture2DSampleGrad(Moderne, ModerneSampler, uvA, dX * 0.25, dY * 0.25);
+        s = (t < 1.5 || (t > 5.5 && t < 6.5)) ? sa : sm;
+        float tint = saturate((s.a - 0.6) * 5.0);
+        col = lerp(s.rgb, s.rgb * vc * 2.0, tint);
+        rough = lerp(0.08, 0.85, saturate(s.a * 2.0));
+    }
+    else if (t < 4.5)
+    {
+        // murs-rideaux photographies : 7 travees x 8 etages (clair), 8 x 10 (sombre)
+        float2 k = t < 3.5 ? float2(1.0 / 7.0, -1.0 / 8.0) : float2(1.0 / 8.0, -1.0 / 10.0);
+        float4 g1 = Texture2DSampleGrad(VerreA, VerreASampler, UV0 * k, dX * k, dY * k);
+        float4 g2 = Texture2DSampleGrad(VerreB, VerreBSampler, UV0 * k, dX * k, dY * k);
+        s = t < 3.5 ? g1 : g2;
+        col = s.rgb * lerp(float3(1.0, 1.0, 1.0), vc * 1.25, 0.35);
+        rough = 0.12;
+    }
+    else
+    {
+        s = Texture2DSampleGrad(Tuiles, TuilesSampler, UV0, dX, dY);
+        col = s.rgb * (0.8 + 0.4 * dot(vc, float3(0.333, 0.333, 0.333)));
+        rough = 0.8;
+    }
+}
+return float4(col, rough);
+"""
+
+
+def make_decor(ancien, moderne, verre_a, verre_b, tuiles):
+    """Décors modélisés (immeubles du Circuit de Principauté…) : couleur par sommet comme M_GPM_Lit (alpha = rugosité),
+    et pour les faces marquées (UV1.x = 1 atlas ancien, 2 atlas moderne, 3-4 murs-rideaux photo, 5 tuiles, 6-7 atlas
+    sans boutiques) des
+    textures en coordonnées travées × étages (UV0, calculées par le jeu) ; l'enduit des atlas prend la couleur de l'immeuble."""
+    mat = material("M_GPM_Decor")
+    uv0 = node(mat, unreal.MaterialExpressionTextureCoordinate, -1400, -200, coordinate_index=0)
+    uv1 = node(mat, unreal.MaterialExpressionTextureCoordinate, -1400, -80, coordinate_index=1)
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -1400, 40)
+    texs = []
+    for i, (name, tex) in enumerate([("Ancien", ancien), ("Moderne", moderne), ("VerreA", verre_a), ("VerreB", verre_b), ("Tuiles", tuiles)]):
+        texs.append((name, node(mat, unreal.MaterialExpressionTextureObjectParameter, -1400, 200 + i * 130, parameter_name=name, texture=tex)))
+    cust = node(mat, unreal.MaterialExpressionCustom, -900, 0)
+    cust.set_editor_property("code", DECOR_HLSL)
+    cust.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT4)
+    cust.set_editor_property("description", "GPMDecor")
+    names = ["UV0", "UV1", "VC", "VA"] + [n for n, _ in texs]
+    ins = []
+    for n in names:
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", n)
+        ins.append(ci)
+    cust.set_editor_property("inputs", ins)
+    link(uv0, "", cust, "UV0")
+    link(uv1, "", cust, "UV1")
+    link(vc, "", cust, "VC")
+    link(vc, "A", cust, "VA")
+    for n, e in texs:
+        link(e, "", cust, n)
+    rgb = node(mat, unreal.MaterialExpressionComponentMask, -600, -60, r=True, g=True, b=True, a=False)
+    link(cust, "", rgb, "")
+    rgh = node(mat, unreal.MaterialExpressionComponentMask, -600, 120, r=False, g=False, b=False, a=True)
+    link(cust, "", rgh, "")
+    output(rgb, "", MP.MP_BASE_COLOR)
+    output(rgh, "", MP.MP_ROUGHNESS)
+    output(const(mat, 0.0, -600, 260), "", MP.MP_METALLIC)
+    output(const(mat, 0.5, -600, 360), "", MP.MP_SPECULAR)
+    finish(mat)
+
+
 def make_fence():
     """Grillage de sécurité au-dessus des murs : mailles carrées calculées (sans texture, UV en mètres), qui se fondent
     en voile gris au loin pour éviter le moiré."""
@@ -387,13 +509,28 @@ def main():
         ("sable.jpg", "T_Sand", False, False, False),
         ("nuages.jpg", "T_Clouds", False, False, True),
         ("nuages-alpha.jpg", "T_CloudsA", False, True, True),
+        # ciels photo (HDRI Poly Haven CC0, voir Textures/CREDITS.md)
+        ("ciel-nuages.jpg", "T_Sky_Nuages", False, False, True),
+        ("ciel-cumulus.jpg", "T_Sky_Cumulus", False, False, True),
+        ("ciel-clair.jpg", "T_Sky_Clair", False, False, True),
+        ("ciel-automne.jpg", "T_Sky_Automne", False, False, True),
+        ("ciel-crepuscule.jpg", "T_Sky_Crepuscule", False, False, True),
+        ("ciel-couvert.jpg", "T_Sky_Couvert", False, False, True),
+        # façades (atlas dessinés sur l'enduit Poly Haven, murs-rideaux ambientCG, tuiles Poly Haven : voir CREDITS.md)
+        ("facade-ancien.png", "T_Facade_Ancien", False, False, False),
+        ("facade-moderne.png", "T_Facade_Moderne", False, False, False),
+        ("verre-clair.jpg", "T_Verre_Clair", False, False, False),
+        ("verre-sombre.jpg", "T_Verre_Sombre", False, False, False),
+        ("tuiles.jpg", "T_Tuiles", False, False, False),
     ]:
         try:
             textures[asset_name] = import_texture(file_name, asset_name, normal, linear, sky)
         except Exception:
             fail("texture %s : %s" % (asset_name, traceback.format_exc()))
     for fn, args in [(make_lit, ()), (make_ground, (textures.get("T_Asphalt"), textures.get("T_Asphalt_N"))), (make_inst, ()),
-                     (make_sky, ()), (make_clouds, (textures.get("T_Clouds"), textures.get("T_CloudsA"))), (make_fence, ()), (make_water, ())]:
+                     (make_sky, ()), (make_clouds, (textures.get("T_Clouds"), textures.get("T_CloudsA"))), (make_sky_photo, (textures.get("T_Sky_Nuages"), textures.get("T_Sky_Couvert"))), (make_fence, ()), (make_water, ()),
+                     (make_decor, (textures.get("T_Facade_Ancien"), textures.get("T_Facade_Moderne"), textures.get("T_Verre_Clair"),
+                                   textures.get("T_Verre_Sombre"), textures.get("T_Tuiles")))]:
         try:
             fn(*args)
         except Exception:

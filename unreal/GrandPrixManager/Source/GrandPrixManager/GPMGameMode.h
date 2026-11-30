@@ -272,6 +272,13 @@ public:
 	ECine Cine = ECine::None;
 	float CineT = 0.f;
 	FString CineTitle, CineSub;
+	/** Fiche du circuit (premier plan de l'intro, GPMTrackCard.cpp) : sommets des virages numérotés, zones de dépassement
+	 *  (début, fin : les deux plus longues lignes droites), record du tour de l'écurie (0 = aucun). */
+	TArray<int32> CardCorners;
+	TArray<FIntPoint> CardZones;
+	float CardRecord = 0.f;
+	static constexpr float IntroCardLen = 6.f;
+	void BuildTrackCard(const struct FGPMTrackData* T);
 	void StartCine(ECine Mode);
 	void EndCine();
 	/** Plan en cours de la cinématique (survol : 0 à 3, tour d'honneur et sacre : 0 à 2). */

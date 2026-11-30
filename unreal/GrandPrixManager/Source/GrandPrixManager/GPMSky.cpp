@@ -26,6 +26,28 @@ namespace GPMSkyGeo
 		return float((T ^ (T >> 14)) >> 8) / 16777216.f;
 	}
 
+	// ciels photo (Tools/Textures/ciel-*.jpg, HDRI Poly Haven CC0) : position du soleil dans la photo (u, élévation en degrés)
+	struct FPhoto { const TCHAR* Tex; float U; float El; };
+	const FPhoto Photos[5] = {
+		{ TEXT("T_Sky_Nuages"), 0.5951f, 47.9f }, { TEXT("T_Sky_Cumulus"), 0.6005f, 43.0f }, { TEXT("T_Sky_Clair"), 0.6005f, 42.9f },
+		{ TEXT("T_Sky_Automne"), 0.6007f, 29.0f }, { TEXT("T_Sky_Crepuscule"), 0.5797f, 3.5f } };
+	// ciel de chaque circuit : beaux nuages, cumulus de bord de mer, ciel clair et brumeux (désert, montagne),
+	// soleil plus bas (automne, vignes, lac), coucher de soleil (course au crépuscule)
+	const TCHAR* const PhotoIds[5] = {
+		TEXT(" valmont kerlan brekka oberthal castelmare aurelia tessaline brumenval "),
+		TEXT(" portazur veldmar solenza rocheval miravel principaute coralia "),
+		TEXT(" sierra sahrane kasbara "),
+		TEXT(" neokyara varenne nordfjell sorrane "),
+		TEXT(" qaltara ") };
+	int32 PhotoFor(const FGPMTrackData& T)
+	{
+		const FString Key = TEXT(" ") + T.Id + TEXT(" ");
+		for (int32 k = 0; k < 5; ++k) if (FString(PhotoIds[k]).Contains(Key)) return k;
+		if (T.Theme.Sun.Z < 0.25f) return 4;
+		if (T.Theme.Surface == TEXT("sand")) return 2;
+		return int32(GetTypeHash(T.Id) % 2u);
+	}
+
 	// faces tournées vers l'intérieur (normale de face Unreal = −(B−A)×(C−A))
 	void FaceInward(const TArray<FVector>& V, TArray<int32>& I, const FVector& Center)
 	{
@@ -72,20 +94,44 @@ void AGPMSky::Build(const FGPMTrackData* InTrack)
 		SkyMID = GPMArt::Make(TEXT("M_GPM_Sky"), this);
 		SunMID = GPMArt::Make(TEXT("M_GPM_Sky"), this);
 		CloudMID = GPMArt::Make(TEXT("M_GPM_Clouds"), this);
+		PhotoMID = GPMArt::Make(TEXT("M_GPM_SkyPhoto"), this);
 	}
-	BuildDome(Th, Th.Sun.GetSafeNormal());
-	// orientation des nuages propre à chaque circuit (rotation.y = longueur % 628 / 100 dans le jeu web)
-	BuildClouds(FMath::Fmod(InTrack->Length, 628.f) / 100.f);
+	// ciel photo du circuit (sinon : dégradé du thème et couche de nuages, comme le jeu web)
+	int32 Photo = -1;
+	if (PhotoMID)
+	{
+		const int32 k = GPMSkyGeo::PhotoFor(*InTrack);
+		if (UTexture* Tx = GPMArt::Texture(GPMSkyGeo::Photos[k].Tex))
+		{
+			Photo = k;
+			PhotoMID->SetTextureParameterValue(TEXT("Tex"), Tx);
+			PhotoMID->SetVectorParameterValue(TEXT("Fog"), Th.Horizon);   // bas du ciel fondu dans le brouillard du thème
+		}
+	}
+	BuildDome(Th, Th.Sun.GetSafeNormal(), Photo);
+	UE_LOG(LogGPM, Log, TEXT("Ciel : %s"), Photo >= 0 ? GPMSkyGeo::Photos[Photo].Tex : TEXT("dégradé du thème"));
+	// orientation des nuages propre à chaque circuit (rotation.y = longueur % 628 / 100 dans le jeu web) ; la photo a déjà les siens
+	if (Photo >= 0) CloudLayer->ClearAllMeshSections();
+	else BuildClouds(FMath::Fmod(InTrack->Length, 628.f) / 100.f);
 	BuildRidges(InTrack, float(FMath::Max(B.GetSize().X, B.GetSize().Y)) / 100.f);
 	SetGloom(0.f);
 }
 
 // Dôme : dégradé horizon → zénith (pow 0,55 comme skyGeo), halo chaud autour du soleil, dessous un peu plus sombre
-void AGPMSky::BuildDome(const FGPMTheme& Th, const FVector& SunDir)
+// Avec une photo : UV équirectangulaires, tournées pour que le soleil de la photo soit dans la direction du soleil du
+// thème, et hauteurs légèrement déformées (horizon et zénith fixes) pour qu'il soit aussi à la même hauteur.
+void AGPMSky::BuildDome(const FGPMTheme& Th, const FVector& SunDir, int32 Photo)
 {
 	const int32 NA = 96, NE = 48;
-	TArray<FVector> V, N; TArray<FLinearColor> Col; TArray<int32> I;
+	TArray<FVector> V, N; TArray<FLinearColor> Col; TArray<int32> I; TArray<FVector2D> UV;
 	V.Reserve((NA + 1) * (NE + 1)); N.Reserve(V.Max()); Col.Reserve(V.Max());
+	const bool bPhoto = Photo >= 0 && Photo < 5;
+	const float AzSun = FMath::Atan2(float(SunDir.Y), float(SunDir.X));
+	const float ElSun = FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(SunDir.Z), -1.f, 1.f))), 3.f, 80.f);
+	const float SinSun = FMath::Sin(FMath::DegreesToRadians(2.f * ElSun));
+	// décalage de hauteur au soleil, borné pour que la déformation reste monotone
+	const float Lift = bPhoto ? FMath::Clamp(GPMSkyGeo::Photos[Photo].El - ElSun, -0.8f * SinSun * 90.f / PI, 0.8f * SinSun * 90.f / PI) : 0.f;
+	const float U0 = bPhoto ? GPMSkyGeo::Photos[Photo].U : 0.f;
 	for (int32 e = 0; e <= NE; ++e)
 	{
 		const float El = -0.5f * PI + PI * e / NE;
@@ -100,6 +146,12 @@ void AGPMSky::BuildDome(const FGPMTheme& Th, const FVector& SunDir)
 			const float S = FMath::Max(0.f, float(FVector::DotProduct(D, SunDir)));
 			C += GPMSkyGeo::SunWarm * (0.35f * FMath::Pow(S, 6.f) + 0.45f * FMath::Pow(S, 40.f));
 			Col.Add(GPMSkyGeo::Clamp1(C));
+			if (bPhoto)
+			{
+				const float ElDeg = FMath::RadiansToDegrees(El);
+				const float Src = ElDeg > 0.f ? ElDeg + Lift * FMath::Sin(FMath::DegreesToRadians(2.f * ElDeg)) / SinSun : ElDeg;
+				UV.Add(FVector2D(U0 + (Az - AzSun) / (2.f * PI), FMath::Clamp((90.f - Src) / 96.f, 0.f, 1.f)));
+			}
 		}
 	}
 	for (int32 e = 0; e < NE; ++e)
@@ -110,8 +162,8 @@ void AGPMSky::BuildDome(const FGPMTheme& Th, const FVector& SunDir)
 			if (e < NE - 1) I.Append({ P1, P3, P2 });
 		}
 	GPMSkyGeo::FaceInward(V, I, FVector::ZeroVector);
-	Dome->CreateMeshSection_LinearColor(0, V, I, N, TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
-	Dome->SetMaterial(0, SkyMID ? SkyMID.Get() : VertexMat.Get());
+	Dome->CreateMeshSection_LinearColor(0, V, I, N, UV, Col, TArray<FProcMeshTangent>(), false);
+	Dome->SetMaterial(0, bPhoto ? PhotoMID.Get() : SkyMID ? SkyMID.Get() : VertexMat.Get());
 
 	// disque du soleil (très lumineux : le bloom fait le reste), seulement s'il est au-dessus de l'horizon
 	if (SunDir.Z > 0.03)
@@ -225,5 +277,6 @@ void AGPMSky::SetGloom(float G)
 		SunMID->SetScalarParameterValue(TEXT("Bright"), 1.f + 6.f * FMath::Square(1.f - G));
 	}
 	if (CloudMID) CloudMID->SetScalarParameterValue(TEXT("Gloom"), G);
+	if (PhotoMID) PhotoMID->SetScalarParameterValue(TEXT("Gloom"), G);   // vers la photo du ciel couvert
 	if (Dome && Dome->GetNumSections() > 1) Dome->SetMeshSectionVisible(1, G < 0.9f);
 }

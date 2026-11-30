@@ -268,21 +268,40 @@ void AGPMScenery::BuildDeco()
 		UE_LOG(LogGPM, Log, TEXT("Décor : %d bateaux"), NY);
 	}
 
-	// --- immeubles : modèles Blender (ancien, logements, verre) à l'étage le plus proche, pied sous le point le plus bas
+	// --- immeubles texturés (tools/principaute/immeubles.py) : Belle Époque pastel à toit mansardé ou de tuiles, résidences
+	// blanches à balcons filants, tours de bureaux vitrées, à l'étage le plus proche, pied sous le point le plus bas ;
+	// sans eux, les modèles Blender simples (ancien, logements, verre)
 	{
 		static const uint32 Old[8] = { 0xe8c9a0, 0xdcae86, 0xe6b9a6, 0xefe2c8, 0xe9d79e, 0xd9a59a, 0xf1ece2, 0xc9a27e };
 		static const uint32 Flat[6] = { 0xeeebe4, 0xe0d6c2, 0xd2cec6, 0xe2cfb0, 0xcfc4b0, 0xf2efe8 };
 		static const uint32 Glass[3] = { 0xe8ecf0, 0xc9d2da, 0x9fb3c4 };
 		static const TCHAR* const Kinds[3] = { TEXT("ancien"), TEXT("logements"), TEXT("verre") };
 		static const int32 Floors[3][3] = { { 3, 5, 8 }, { 5, 10, 18 }, { 8, 16, 32 } };
-		int32 NB = 0, Seed = 0;
+		// couleurs des façades : ocres, saumons, jaunes pâles, terre cuite, crèmes (anciens) ; blancs cassés (résidences)
+		static const uint32 Pastel[10] = { 0xe9c27d, 0xe7a98c, 0xf0dca8, 0xd9876a, 0xf3e7cf, 0xf2c3a0, 0xe8b7b0, 0xd7a777, 0xefd2b5, 0xe3c9a6 };
+		static const uint32 White[6] = { 0xf4f1ea, 0xece6da, 0xf6f3ec, 0xe7dfd0, 0xf0e9dc, 0xe4ded4 };
+		struct FFam { const TCHAR* Pre; int32 F[4]; };
+		static const FFam Fams[5] = { { TEXT("be-m"), { 4, 6, 8, 0 } }, { TEXT("be-t"), { 2, 3, 5, 7 } }, { TEXT("res"), { 6, 10, 16, 24 } },
+			{ TEXT("bur-c"), { 8, 14, 22, 0 } }, { TEXT("bur-s"), { 8, 14, 22, 0 } } };
+		int32 NB = 0, Seed = 0, NTex = 0;
 		for (const TSharedPtr<FJsonValue>& Bv : DecoArr(TEXT("buildings")))
 		{
 			const int32 Kd = FMath::Clamp(int32(Nv(Bv, 6)), 0, 2);
 			const float Hm = FMath::Max(4.f, Nv(Bv, 5)), Wb = Nv(Bv, 3), Db = Nv(Bv, 4), Yaw = Nv(Bv, 2);
-			int32 F = Floors[Kd][0];
-			for (int32 f : Floors[Kd]) if (FMath::Abs(FMath::Loge(f * 3.4f / Hm)) < FMath::Abs(FMath::Loge(F * 3.4f / Hm))) F = f;
-			const FString Name = FString::Printf(TEXT("imm-%s-%d"), Kinds[Kd], F);
+			const uint32 H = GPMCityGeo::Hash32(uint32(++Seed) * 2654435761u);
+			// famille : anciens (maisons à tuiles si bas), logements (surtout résidences à balcons), verre (résidences ou bureaux)
+			const float Pick = float(H % 1000u) / 1000.f;
+			const int32 Fm = Kd == 0 ? (Hm < 9.f || Pick < 0.45f ? 1 : 0) : Kd == 1 ? (Pick < 0.65f ? 2 : 0) : (Pick < 0.45f ? 2 : Pick < 0.75f ? 3 : 4);
+			int32 F = Fams[Fm].F[0];
+			for (int32 f : Fams[Fm].F) if (f > 0 && FMath::Abs(FMath::Loge(f * 3.4f / Hm)) < FMath::Abs(FMath::Loge(F * 3.4f / Hm))) F = f;
+			FString Name = FString::Printf(TEXT("%s-%d"), Fams[Fm].Pre, F);
+			const bool bTexd = HasDecor(*Name);
+			if (!bTexd)
+			{
+				F = Floors[Kd][0];
+				for (int32 f : Floors[Kd]) if (FMath::Abs(FMath::Loge(f * 3.4f / Hm)) < FMath::Abs(FMath::Loge(F * 3.4f / Hm))) F = f;
+				Name = FString::Printf(TEXT("imm-%s-%d"), Kinds[Kd], F);
+			}
 			if (!HasDecor(*Name)) continue;
 			FDecorItem It;
 			It.X = Nv(Bv, 0); It.Z = Nv(Bv, 1); It.Ry = Yaw;
@@ -301,11 +320,19 @@ void AGPMScenery::BuildDeco()
 				It.Y = Low / 100.f - 0.6f;
 			}
 			It.Sx = Wb / 20.f; It.Sz = Db / 20.f; It.Sy = Hm / (F * 3.4f);
-			const uint32 H = GPMCityGeo::Hash32(uint32(++Seed) * 2654435761u);
-			It.Col = Srgb(Kd == 0 ? Old[H % 8] : Kd == 1 ? Flat[H % 6] : Glass[H % 3]);
+			const uint32 Hc = H >> 10;
+			if (bTexd)
+			{
+				It.Col = Srgb(Fm <= 1 ? Pastel[Hc % 10] : Fm == 2 ? White[Hc % 6] : Glass[Hc % 3]);
+				// boutiques et portes cochères au rez-de-chaussée seulement le long des rues du circuit
+				It.bShops = NearTrack(It.X * 100.f, It.Z * 100.f) < 30.f;
+				++NTex;
+			}
+			else It.Col = Srgb(Kd == 0 ? Old[Hc % 8] : Kd == 1 ? Flat[Hc % 6] : Glass[Hc % 3]);
 			DecorItems.FindOrAdd(Name).Add(It);
 			++NB;
 		}
+		UE_LOG(LogGPM, Log, TEXT("Décor : %d immeubles texturés"), NTex);
 		// monuments : casino (place du casino), palais (sur le rocher), grand hôtel (extérieur de Massenet)
 		for (const TSharedPtr<FJsonValue>& Lv : DecoArr(TEXT("landmarks")))
 		{
@@ -314,7 +341,12 @@ void AGPMScenery::BuildDeco()
 			FDecorItem It;
 			It.X = Nv(Lv, 1); It.Z = Nv(Lv, 2); It.Ry = Nv(Lv, 3);
 			It.Y = GroundZ(It.X * 100.f, It.Z * 100.f) / 100.f - 0.4f;
-			if (Kind == TEXT("hotel") && HasDecor(TEXT("imm-ancien-8")))
+			if (Kind == TEXT("hotel") && HasDecor(TEXT("be-m-8")))
+			{
+				It.Sx = 70.f / 20.f; It.Sz = 32.f / 20.f; It.Sy = 28.f / (8 * 3.4f); It.Col = Srgb(0xefe4cc);
+				DecorItems.FindOrAdd(TEXT("be-m-8")).Add(It);
+			}
+			else if (Kind == TEXT("hotel") && HasDecor(TEXT("imm-ancien-8")))
 			{
 				It.Sx = 70.f / 20.f; It.Sz = 32.f / 20.f; It.Sy = 28.f / 27.2f; It.Col = Srgb(0xefe4cc);
 				DecorItems.FindOrAdd(TEXT("imm-ancien-8")).Add(It);

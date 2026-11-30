@@ -1,2 +1,3 @@
 # Photos du jeu : petits fichiers, gardés dans Git sans LFS
 *.jpg -filter -diff -merge binary
+*.png -filter -diff -merge binary

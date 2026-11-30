@@ -23,9 +23,11 @@
 
 namespace
 {
-	// fins des plans (s) : survol (drone, grille, casque, aileron, portique des feux, grue), tour d'honneur et sacre (trois plans chacun)
-	constexpr int32 IntroN = 6;
-	constexpr float IntroCuts[IntroN] = { 3.4f, 6.8f, 9.2f, 11.4f, 14.f, 16.8f };
+	// fins des plans (s) : fiche du circuit (vue d'avion, carte dessinée par le HUD), survol (drone, grille, casque, aileron,
+	// portique des feux, grue), tour d'honneur et sacre (trois plans chacun)
+	constexpr int32 IntroN = 7;
+	constexpr float IntroCuts[IntroN] = { AGPMGameMode::IntroCardLen, AGPMGameMode::IntroCardLen + 3.4f, AGPMGameMode::IntroCardLen + 6.8f,
+		AGPMGameMode::IntroCardLen + 9.2f, AGPMGameMode::IntroCardLen + 11.4f, AGPMGameMode::IntroCardLen + 14.f, AGPMGameMode::IntroCardLen + 16.8f };
 	constexpr float PodiumCuts[3] = { 2.8f, 5.6f, 8.6f };
 	constexpr float CrownCuts[3] = { 3.f, 6.f, 9.f };
 	constexpr float WelcomeLen = 5.5f, MeetLen = 4.6f, SignLen = 3.9f, FlashAt = 2.65f;
@@ -209,11 +211,20 @@ void AGPMGameMode::UpdateCine(float Dt)
 	}
 	case ECine::Intro:
 	{
-		const int32 Shot = CineShot();
-		const float S0 = Shot == 0 ? 0.f : IntroCuts[Shot - 1];
-		const float U = Ease((CineT - S0) / (IntroCuts[Shot] - S0));
+		const int32 Raw = CineShot();
+		const float S0 = Raw == 0 ? 0.f : IntroCuts[Raw - 1];
+		const float U = Ease((CineT - S0) / (IntroCuts[Raw] - S0));
+		const int32 Shot = Raw - 1;   // −1 : fiche du circuit, puis les plans du survol
 		const FVector CarSide = FVector::CrossProduct(Fwd, FVector::UpVector).GetSafeNormal();
-		if (Shot == 0)
+		if (Shot < 0)
+		{
+			// vue d'avion haute qui tourne lentement au-dessus du circuit : fond de la fiche du circuit
+			const float A = 0.5f + CineT * 0.04f;
+			Eye = Center + FVector(FMath::Cos(A) * Rad * 0.55f, FMath::Sin(A) * Rad * 0.55f, Rad * 0.9f + 6000.f);
+			Look = Center;
+			Fov = 58.f;
+		}
+		else if (Shot == 0)
 		{
 			// drone : descend en tournant au-dessus du circuit jusqu'à la grille
 			const float A = 0.9f + U * 0.8f;

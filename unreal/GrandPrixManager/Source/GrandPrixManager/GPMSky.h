@@ -16,7 +16,8 @@ namespace GPMSkyCfg
 }
 
 /**
- * Ciel du circuit comme dans le jeu web (scenery.js) : dôme en dégradé (horizon → zénith du thème) avec le halo
+ * Ciel du circuit : photo d'un vrai ciel (HDRI Poly Haven, choisie par circuit) ou, sans elle, comme dans le jeu web
+ * (scenery.js) : dôme en dégradé (horizon → zénith du thème) avec le halo
  * et le disque du soleil, couche de nuages photographiques qui dérive lentement, et deux chaînes de montagnes
  * à l'horizon (crêtes bruitées, du pied au sommet enneigé selon le thème). Tout est sans éclairage, au-delà
  * de la coupure du brouillard, et ne coûte que quelques appels de rendu.
@@ -36,7 +37,7 @@ public:
 	static FLinearColor GloomGrey() { return FLinearColor(0.33f, 0.35f, 0.38f); }
 
 private:
-	void BuildDome(const struct FGPMTheme& Th, const FVector& SunDir);
+	void BuildDome(const struct FGPMTheme& Th, const FVector& SunDir, int32 Photo);
 	void BuildClouds(float Yaw);
 	void BuildRidges(const FGPMTrackData* InTrack, float SizeM);
 
@@ -46,5 +47,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SkyMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SunMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CloudMID;
+	/** Ciel photo (M_GPM_SkyPhoto : HDRI Poly Haven ramenés en images, pluie = photo du ciel couvert). */
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PhotoMID;
 	UPROPERTY() TObjectPtr<UMaterialInterface> VertexMat;
 };

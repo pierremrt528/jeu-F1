@@ -41,6 +41,8 @@ private:
 
 	// Petits éléments canvas (GPMHUDMenus.cpp) ; les écrans de gestion sont en Slate (FGPMUI)
 	void DrawCine(class AGPMGameMode* GM, float W, float H);
+	/** Fiche du circuit façon retransmission (premier plan de l'intro, GPMTrackCard.cpp). */
+	void DrawTrackCard(class AGPMGameMode* GM, float W, float H);
 	/** Bouton dessiné ; renvoie vrai s'il vient d'être touché. */
 	bool Btn(const FString& Label, float X, float Y, float BW, float BH, FLinearColor Col, bool bOn = true);
 	/** Texte sur plusieurs lignes ; renvoie la hauteur occupée. */

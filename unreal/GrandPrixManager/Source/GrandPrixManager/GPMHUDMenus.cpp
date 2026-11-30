@@ -66,8 +66,9 @@ void AGPMHUD::DrawCine(AGPMGameMode* GM, float W, float H)
 	using EC = AGPMGameMode::ECine;
 	if (GM->Cine == EC::Intro)
 	{
-		static const TCHAR* Shots[] = { TEXT("VUE DU DRONE"), TEXT("LA GRILLE"), TEXT("CONCENTRATION"), TEXT("PRÊT AU DÉPART"), TEXT("CAMÉRA DU DÉPART"), TEXT("EN PISTE") };
-		DrawText(Shots[FMath::Clamp(GM->CineShot(), 0, 5)], FLinearColor(1, 1, 1, 0.6f * (1.f - Cut)), 16 * Scale, Bar + 10 * Scale, Mid, Scale * 0.9f);
+		static const TCHAR* Shots[] = { TEXT("LE CIRCUIT"), TEXT("VUE DU DRONE"), TEXT("LA GRILLE"), TEXT("CONCENTRATION"), TEXT("PRÊT AU DÉPART"), TEXT("CAMÉRA DU DÉPART"), TEXT("EN PISTE") };
+		if (GM->CineShot() == 0) DrawTrackCard(GM, W, H);
+		else DrawText(Shots[FMath::Clamp(GM->CineShot(), 0, 6)], FLinearColor(1, 1, 1, 0.6f * (1.f - Cut)), 16 * Scale, Bar + 10 * Scale, Mid, Scale * 0.9f);
 	}
 	const bool bWin = GM->Cine == EC::Podium && GM->CineTitle.StartsWith(TEXT("VICTOIRE"));
 	const bool bCrown = GM->Cine == EC::Crown;
@@ -109,7 +110,9 @@ void AGPMHUD::DrawCine(AGPMGameMode* GM, float W, float H)
 	const FString Title = GM->Cine == AGPMGameMode::ECine::Welcome && !GM->bReveal ? FString(TEXT("BIENVENUE AU QG")) : GM->CineTitle;
 	// survol : le titre du circuit sur les deux premiers plans seulement (ta voiture reste dégagée ensuite) ;
 	// ombre portée sous le texte pour le lire sur un fond clair
-	const float TFade = GM->Cine == EC::Intro ? Fade * (1.f - FMath::Clamp((GM->CineT - 6.4f) / 0.4f, 0.f, 1.f)) : Fade;
+	// (intro : après la fiche du circuit, qui affiche déjà le nom)
+	const float IT = GM->CineT - AGPMGameMode::IntroCardLen;
+	const float TFade = GM->Cine == EC::Intro ? FMath::Clamp(IT * 1.5f, 0.f, 1.f) * (1.f - FMath::Clamp((IT - 6.4f) / 0.4f, 0.f, 1.f)) : Fade;
 	if (TFade > 0.f)
 	{
 		const float Sh = 2.f * Scale;
