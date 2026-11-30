@@ -5,11 +5,12 @@ import { rivalDevMul } from './staff.js';
 import { SPEC } from './car.js';
 import { DS } from './track.js';
 
-// Calendrier : 22 Grands Prix de mars à début décembre ; la saison va du 1er janvier au 31 décembre.
-export const CALENDAR = ['qaltara', 'sahrane', 'coralia', 'neokyara', 'miravel', 'principaute', 'valmont', 'sorrane', 'brumenval', 'rocheval', 'veldmar',
-  'oberthal', 'sierra', 'varenne', 'kerlan', 'nordfjell', 'solenza', 'aurelia', 'kasbara', 'portazur', 'tessaline', 'brekka'];
-// jours entre deux GP : week-ends consécutifs (7), 2 ou 3 semaines, pause d'été de 5 semaines (mercato)
-export const GAPS = [14, 21, 7, 14, 14, 7, 14, 7, 14, 7, 35, 7, 14, 7, 21, 14, 7, 14, 7, 14, 7];
+// Calendrier : les 24 vrais circuits du championnat (tracés réels, noms inventés : js/reels.js et la Principauté), de mars à début décembre ;
+// la saison va du 1er janvier au 31 décembre. Les circuits inventés restent en course solo (et dans les saisons déjà commencées).
+export const CALENDAR = ['lacaustral', 'delta', 'grandhuit', 'perles', 'lagune', 'stade', 'ilefleuve', 'principaute', 'levant', 'alpages', 'aerodrome', 'foretrouge',
+  'vallon', 'dunes', 'parcroyal', 'meseta', 'vieilleville', 'baienuit', 'grandranch', 'hautsplateaux', 'deuxlacs', 'neons', 'peninsule', 'marina'];
+// jours entre deux GP : week-ends consécutifs (7), 2 ou 3 semaines, pause d'été de 4 semaines (mercato)
+export const GAPS = [7, 14, 14, 7, 14, 21, 14, 7, 14, 7, 14, 7, 28, 14, 7, 14, 14, 14, 7, 7, 14, 7, 7];
 // anciennes sauvegardes : saison à 10 manches
 const OLD_CAL = ['valmont', 'sahrane', 'portazur', 'kerlan', 'sierra', 'veldmar', 'solenza', 'neokyara', 'varenne', 'brekka'], OLD_GAPS = [14, 7, 21, 7, 14, 35, 7, 14, 7];
 export const cal = () => season?.cal || (season ? OLD_CAL : CALENDAR);
@@ -76,7 +77,7 @@ function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { 
 export function saveSeason() { try { localStorage.setItem(KEY, JSON.stringify(season)); } catch {} }
 
 // nombre de courses choisi à la création (12, 16 ou 22) : manches réparties sur l'année, mêmes dates
-export const seasonOpts = { races: 22 };
+export const seasonOpts = { races: 24 };
 function pickRaces(n) {
   if (!n || n >= CALENDAR.length) return { cal: CALENDAR.slice(), gaps: GAPS.slice() };
   const at = [0]; for (const g of GAPS) at.push(at[at.length - 1] + g);

@@ -1,4 +1,5 @@
-// Données du jeu : tout est fictif (écuries, pilotes, circuits).
+// Données du jeu : tout est fictif (écuries, pilotes, circuits), sauf les tracés réels (noms inventés) de js/reels.js et de la Principauté.
+import { REELS } from './reels.js';
 
 // perf : performance de la voiture (vitesse de pointe, accélération)
 // pal : couleurs de la palette (config/couleurs.js) proches de la primaire et de la secondaire : le joueur ne peut pas reprendre la même paire
@@ -40,6 +41,9 @@ export const THEMES = {
   crepuscule: { horizon: 0xf4b07a, zenith: 0x2c3f7a, sun: [0.7, 0.14, 0.3], fog: [300, 1700], surface: 'sand', trees: 70, treeKind: 'palm', mountains: { far: [160, 460, 0xb57a5c, 0xd49c78], near: [50, 180, 0x9a6446, 0xb98060] } },
   bocage:   { horizon: 0xbfcad2, zenith: 0x5d7896, sun: [0.3, 0.5, 0.5], fog: [180, 1100], surface: 'grass', trees: 1500, treeKind: 'mix', dry: 0.25, mountains: { far: [60, 180, 0x9aa8b2, 0xb3bfc8], near: [20, 80, 0x667f62, 0x7e967a] } },
   ile:      { horizon: 0xd6eef6, zenith: 0x2a8ee6, sun: [0.45, 0.6, -0.4], fog: [300, 1800], surface: 'grass', trees: 800, treeKind: 'palm', sea: true, dry: 0.55, mountains: { far: [250, 600, 0x7fa48a, 0x9cbca4], near: [80, 260, 0x5f8a5e, 0x7aa476] } },
+  // vrais circuits du soir (js/reels.js) : ville au crépuscule, avec ou sans mer
+  nuitport: { horizon: 0xf0a070, zenith: 0x1c2a5e, sun: [0.65, 0.13, 0.35], fog: [260, 1500], surface: 'concrete', trees: 180, treeKind: 'palmmix', city: { count: 480, hmin: 18, hmax: 150 }, sea: true, dry: 0.7, mountains: { far: [60, 200, 0x6c6f8c, 0x8b8ea9], near: null } },
+  nuitville: { horizon: 0xf2a26e, zenith: 0x1e2b60, sun: [0.6, 0.12, -0.4], fog: [260, 1500], surface: 'concrete', trees: 90, treeKind: 'palm', city: { count: 500, hmin: 20, hmax: 160 }, dry: 0.95, mountains: { far: [300, 700, 0x8a6d6a, 0xa98a80], near: null } },
   principaute: { horizon: 0xdce9f3, zenith: 0x2f7fd6, sun: [-0.55, 0.42, -0.5], fog: [320, 1900], surface: 'concrete', trees: 320, treeKind: 'palmmix', city: { count: 460, hmin: 14, hmax: 75 }, sea: true, dry: 0.8, mountains: { far: [500, 1100, 0x8ea4b6, 0xc4d2dd], near: [220, 620, 0x6e7f63, 0x93a184] } },
 };
 
@@ -174,6 +178,8 @@ export const CIRCUITS = [
     elev: [[0, 0], [0.35, 10], [0.6, 4], [0.8, 12]],
   },
 ];
+// vrais circuits du championnat (tracés réels, noms inventés) : thème résolu ici
+CIRCUITS.push(...REELS.map(c => ({ ...c, theme: THEMES[c.theme] })));
 
 // Pilote du joueur : identifiant interne « Toi » (points, grille) et nom affiché choisi à la création
 export const PLAYER = { name: 'Toi' };

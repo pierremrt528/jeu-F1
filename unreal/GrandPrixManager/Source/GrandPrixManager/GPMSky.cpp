@@ -34,11 +34,11 @@ namespace GPMSkyGeo
 	// ciel de chaque circuit : beaux nuages, cumulus de bord de mer, ciel clair et brumeux (désert, montagne),
 	// soleil plus bas (automne, vignes, lac), coucher de soleil (course au crépuscule)
 	const TCHAR* const PhotoIds[5] = {
-		TEXT(" valmont kerlan brekka oberthal castelmare aurelia tessaline brumenval "),
-		TEXT(" portazur veldmar solenza rocheval miravel principaute coralia "),
-		TEXT(" sierra sahrane kasbara "),
-		TEXT(" neokyara varenne nordfjell sorrane "),
-		TEXT(" qaltara ") };
+		TEXT(" valmont kerlan brekka oberthal castelmare aurelia tessaline brumenval aerodrome grandhuit levant vallon hautsplateaux deuxlacs alpages delta ilefleuve "),
+		TEXT(" portazur veldmar solenza rocheval miravel principaute coralia lacaustral dunes stade vieilleville "),
+		TEXT(" sierra sahrane kasbara grandranch meseta "),
+		TEXT(" neokyara varenne nordfjell sorrane parcroyal foretrouge "),
+		TEXT(" qaltara marina perles peninsule lagune baienuit neons ") };
 	int32 PhotoFor(const FGPMTrackData& T)
 	{
 		const FString Key = TEXT(" ") + T.Id + TEXT(" ");

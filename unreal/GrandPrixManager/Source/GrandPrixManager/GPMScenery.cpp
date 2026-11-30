@@ -635,14 +635,39 @@ void AGPMScenery::BuildCity()
 			int32 F = Fl[0];
 			for (int32 f : Fl) if (FMath::Abs(FMath::Loge(f * 3.4f / Hm)) < FMath::Abs(FMath::Loge(F * 3.4f / Hm))) F = f;
 			static const uint32 Pal[] = { 0xd8d2c4, 0xb9c2cc, 0x9aa8b8, 0xe6e0d4, 0x8f9aa6, 0xc7b299, 0xa7b7c4, 0xd9c7b0 }, Glass[] = { 0xe8ecf0, 0xc9d2da, 0x9fb3c4 };
-			const uint32 Hex = FString(Kind) == TEXT("verre") ? Glass[Rnd.RandRange(0, 2)] : Pal[Rnd.RandRange(0, 7)];
+			uint32 Hex = FString(Kind) == TEXT("verre") ? Glass[Rnd.RandRange(0, 2)] : Pal[Rnd.RandRange(0, 7)];
+			FString Model = FString::Printf(TEXT("imm-%s-%d"), Kind, F);
+			// immeubles texturés de la Principauté (enduit, fenêtres, balcons, murs-rideaux) dans toutes les villes, jusqu'à ~85 m ;
+			// au-dessus, la tour de verre Blender (un mur-rideau étiré se verrait)
+			int32 FloorsT = 0;
+			if (Hm < 85.f && HasDecor(TEXT("res-10")))
+			{
+				struct FCityFam { const TCHAR* Pre; int32 Fs[4]; };
+				static const FCityFam CityFams[5] = { { TEXT("be-m"), { 4, 6, 8, 0 } }, { TEXT("be-t"), { 2, 3, 5, 7 } }, { TEXT("res"), { 6, 10, 16, 24 } },
+					{ TEXT("bur-c"), { 8, 14, 22, 0 } }, { TEXT("bur-s"), { 8, 14, 22, 0 } } };
+				static const uint32 CityPastel[8] = { 0xe9c27d, 0xe7a98c, 0xf0dca8, 0xd9876a, 0xf3e7cf, 0xf2c3a0, 0xefd2b5, 0xe3c9a6 };
+				static const uint32 CityWhite[6] = { 0xf4f1ea, 0xece6da, 0xf6f3ec, 0xe7dfd0, 0xf0e9dc, 0xe4ded4 };
+				const float Pick = Rnd.FRand();
+				const int32 Fm = Hm > 45.f ? (Pick < 0.35f ? 2 : Pick < 0.7f ? 3 : 4) : Hm > 22.f ? (Pick < 0.45f ? 2 : Pick < 0.65f ? 3 : Pick < 0.8f ? 4 : 0)
+					: (Hm < 9.f || Pick < 0.35f ? 1 : Pick < 0.7f ? 0 : 2);
+				int32 Ft = CityFams[Fm].Fs[0];
+				for (int32 f : CityFams[Fm].Fs) if (f > 0 && FMath::Abs(FMath::Loge(f * 3.4f / Hm)) < FMath::Abs(FMath::Loge(Ft * 3.4f / Hm))) Ft = f;
+				const FString TexModel = FString::Printf(TEXT("%s-%d"), CityFams[Fm].Pre, Ft);
+				if (HasDecor(*TexModel))
+				{
+					Model = TexModel; FloorsT = Ft;
+					const uint32 Hk = uint32(Rnd.RandRange(0, 9999));
+					Hex = Fm <= 1 ? CityPastel[Hk % 8] : Fm == 2 ? CityWhite[Hk % 6] : Glass[Hk % 3];
+				}
+			}
 			FDecorItem It;
 			It.X = P.X / 100.f; It.Z = P.Y / 100.f; It.Y = GroundZ(P.X, P.Y) / 100.f - 1.f;
 			It.Ry = Track->H[i];
 			const float Bw = Fp, Bd = Fp * (0.7f + Rnd.FRand() * 0.6f);
-			It.Sx = Bw / 20.f; It.Sz = Bd / 20.f; It.Sy = Hm / (F * 3.4f);
+			It.Sx = Bw / 20.f; It.Sz = Bd / 20.f; It.Sy = Hm / ((FloorsT > 0 ? FloorsT : F) * 3.4f);
 			It.Col = FLinearColor(FColor((Hex >> 16) & 255, (Hex >> 8) & 255, Hex & 255));
-			DecorItems.FindOrAdd(FString::Printf(TEXT("imm-%s-%d"), Kind, F)).Add(It);
+			It.bShops = FloorsT > 0 && Dist < Track->Width / 2.f + 75.f;   // boutiques au rez-de-chaussée près de la piste
+			DecorItems.FindOrAdd(Model).Add(It);
 			++Placed;
 			continue;
 		}

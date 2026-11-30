@@ -51,7 +51,7 @@ export function applyCareer() {
   // pilote du joueur et réglages de carrière (anciennes sauvegardes : « Toi », 22 courses)
   PLAYER.name = career?.player?.name || 'Toi';
   t.look = career?.player?.look; t.helmet = career?.player ? helmetHex(career.player.helmet) : null;
-  seasonOpts.races = career?.opts?.races || 22;
+  seasonOpts.races = career?.opts?.races || 24;
   applyTheme(career?.colors || null);
   TEAMS.forEach((tm, k) => { if (k) tm.drivers = (career?.rosters?.[tm.name] || BASE.rosters[k]).map(d => ({ ...d })); });
   if (!career) { t.perf = BASE.perf; t.drivers[1] = { ...BASE.rosters[0][1] }; return; }
@@ -98,7 +98,7 @@ export function growMate() {
 export function openSetup(el, onDone, onCancel, aids = {}) {
   const c0 = career?.colors || DEFAULT_COLORS;
   const pick = { tier: null, mate: null, engine: null, k: null, cost: 0, name: TEAMS[0].name, abbr: '', logo: { ...(career?.logo || DEFAULT_LOGO) }, colors: { ...c0 },
-    opts: { races: 22, diff: 'normal', abs: aids.abs ?? true, tc: aids.tc ?? true, line: aids.line || 0 },
+    opts: { races: 24, diff: 'normal', abs: aids.abs ?? true, tc: aids.tc ?? true, line: aids.line || 0 },
     sp: { main: null, sec: [] },
     player: { name: '', nat: 'fr', num: 7, look: { ...DEFAULT_LOOK }, helmet: { m: 1, p: 'jaune', s: 'carbone' } } };
   const year = season ? season.year + 1 : 2027, talks = {};
@@ -187,7 +187,7 @@ export function openSetup(el, onDone, onCancel, aids = {}) {
   // ---- étape Carrière : nombre de courses, difficulté, aides, niveau de départ ----
   function careerHTML() {
     const O = pick.opts;
-    return `<div class="crow"><div class="idsec"><h4>Nombre de courses</h4>${seg('races', [[12, '12 GP'], [16, '16 GP'], [22, '22 GP']], O.races)}</div>
+    return `<div class="crow"><div class="idsec"><h4>Nombre de courses</h4>${seg('races', [[12, '12 GP'], [16, '16 GP'], [24, '24 GP']], O.races)}</div>
       <div class="idsec"><h4>Pilotes IA</h4>${seg('diff', Object.entries(DIFFS).map(([k, d]) => [k, d.name]), O.diff)}</div></div>
       <div class="idsec"><h4>Aides au pilotage</h4><div class="segs"><button class="${O.abs ? 'sel' : ''}" data-aid="abs">ABS ${O.abs ? '✓' : '✗'}</button><button class="${O.tc ? 'sel' : ''}" data-aid="tc">Antipatinage ${O.tc ? '✓' : '✗'}</button><button class="${O.line ? 'sel' : ''}" data-aid="line">Trajectoire : ${['aucune', 'freinage', 'freinage + direction'][O.line]}</button></div></div>
       <div class="idsec"><h4>Niveau de départ</h4><div class="clist tiers">${TIERS.map((t, k) => tierCard(t, k, pick.tier === t.id)).join('')}</div></div>`;
