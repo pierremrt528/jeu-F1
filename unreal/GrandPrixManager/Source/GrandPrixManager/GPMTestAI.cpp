@@ -134,8 +134,8 @@ static FAutoConsoleCommandWithWorldAndArgs GTestSetupCmd(TEXT("GPM.TestReglages"
 				const float Ref = GM->SetupLap(FGPMCarSetup());
 				UE_LOG(LogGPM, Display, TEXT("TestReglages %s : conseil = %s"), GM->Circuit() ? *GM->Circuit()->Name : TEXT("?"), *Line);
 				UE_LOG(LogGPM, Display, TEXT("TestReglages tour simulé : base %.3f, conseil %.3f, appui maxi %.3f, vitesse maxi %.3f"), Ref, GM->SetupLap(A),
-					[GM]() { FGPMCarSetup X; X.V[0] = X.V[1] = 10; X.V[2] = 3; return GM->SetupLap(X); }(),
-					[GM]() { FGPMCarSetup X; X.V[0] = X.V[1] = 0; X.V[2] = 7; return GM->SetupLap(X); }());
+					[GM]() { FGPMCarSetup X; X.V[0] = AGPMGameMode::Setups[0].FW; X.V[1] = AGPMGameMode::Setups[0].RW; X.V[2] = AGPMGameMode::Setups[0].Gears; return GM->SetupLap(X); }(),
+					[GM]() { FGPMCarSetup X; X.V[0] = AGPMGameMode::Setups[4].FW; X.V[1] = AGPMGameMode::Setups[4].RW; X.V[2] = AGPMGameMode::Setups[4].Gears; return GM->SetupLap(X); }());
 				for (int32 k = 0; k < FGPMCarSetup::Num; ++k)
 				{
 					FGPMCarSetup X; X.V[k] = A.V[k];

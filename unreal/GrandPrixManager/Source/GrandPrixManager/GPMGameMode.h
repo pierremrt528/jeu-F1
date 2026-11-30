@@ -206,7 +206,7 @@ public:
 	int32 LapsFor() const;
 	/** Tour simulé avec ces réglages (lapSim de tuning.js, étendu à tous les réglages). */
 	float SetupLap(const FGPMCarSetup& S) const;
-	/** Tour avec les réglages du joueur / tour avec la voiture de base. */
+	/** Écart de rythme dû au réglage du joueur (0,986 avec le conseil de l'ingénieur). */
 	float SetupRatio() const;
 	/** Réglages conseillés par l'ingénieur pour ce circuit et cette voiture (calculés une fois). */
 	const FGPMCarSetup& Advice() const;
@@ -215,7 +215,7 @@ public:
 	/** Réglage de base correspondant aux ailerons et à la boîte (−1 : personnalisé). */
 	int32 PresetOf(const FGPMCarSetup& S) const;
 	void ApplyPreset(int32 K);
-	/** Équilibre de la voiture en virage rapide : < 0 sous-vireuse, > 0 survireuse (écart d'adhérence avant/arrière). */
+	/** Équilibre moyen de la voiture (virage lent et virage rapide) : < 0 sous-vireuse, > 0 survireuse (écart d'adhérence avant/arrière). */
 	float SetupBalance(const FGPMCarSetup& S) const;
 	float BaseLap() const;
 	float PlanTime(const TArray<TPair<TCHAR, int32>>& InStints, float LapTime, float* OutMaxWear = nullptr) const;
@@ -389,8 +389,13 @@ private:
 	bool bShadersBusy = false;   // matériaux en cours de compilation (damier gris) : pas de capture d'écran
 	void BaseUps();
 	void ApplySetup();
-	mutable FGPMCarSetup AdviceCache;
-	mutable uint32 AdviceKey = 0;
+	mutable FGPMCarSetup AdviceCache[2];
+	mutable uint32 AdviceKey[2] = { 0u, 0u };
+	mutable int32 AdviceSlot = 0;
+	// tour simulé : données du circuit précalculées (courbure maxi locale, bosses, courbure verticale)
+	void PrepSetupTrack(const struct FGPMTrackData* T) const;
+	mutable const struct FGPMTrackData* SetupPrep = nullptr;
+	mutable TArray<float> SetupCv, SetupBp, SetupVc;
 	void SimRace();
 	bool bNoIntro = false;
 	// météo, dégâts, radio, secteurs

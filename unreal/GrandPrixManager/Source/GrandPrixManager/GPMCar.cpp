@@ -257,11 +257,17 @@ void AGPMCar::PlaceOnTrack(const FGPMTrackData* InTrack, int32 Slot)
 	UpdateTransform();
 }
 
+float AGPMCar::GearTop() const
+{
+	// étagement réglé par le joueur : le 8e rapport arrive au rupteur (Rpm maxi à 1,02 × GearTop) à SetupFx.Gear × la pointe de base
+	return VTop * Perf * (SetupFx.Gear < 5.f ? FMath::Max(0.5f, SetupFx.Gear * UpVTop / 1.02f) : 1.f);
+}
+
 int32 AGPMCar::Gear() const
 {
 	if (V < 0.5f) return 0;
 	static const float T[] = { 0.16f, 0.27f, 0.38f, 0.49f, 0.60f, 0.71f, 0.83f };
-	const float F = V / (VTop * Perf);
+	const float F = V / GearTop();
 	int32 Gr = 1;
 	for (float t : T) if (F > t) ++Gr;
 	return Gr;
@@ -270,7 +276,7 @@ int32 AGPMCar::Gear() const
 float AGPMCar::Rpm() const
 {
 	static const float T[] = { 0.f, 0.16f, 0.27f, 0.38f, 0.49f, 0.60f, 0.71f, 0.83f, 1.02f };
-	const float F = FMath::Max(0.f, V) / (VTop * Perf);
+	const float F = FMath::Max(0.f, V) / GearTop();
 	const int32 Gr = FMath::Max(1, Gear());
 	const float Lo = T[Gr - 1], Hi = T[FMath::Min(Gr, 8)];
 	const float Frac = FMath::Clamp((F - Lo) / FMath::Max(0.01f, Hi - Lo), 0.f, 1.f);
@@ -390,13 +396,15 @@ void AGPMCar::Step(float Dt)
 
 	const float Curv = T.Curvature.IsValidIndex(I0) ? T.Curvature[I0] : 0.f;
 	bKerb = FMath::Abs(Curv) > 1.f / 220.f && ALat > Half - 0.1f && ALat < Half + 1.4f;
-	const float Bump = FMath::Sin(I0 * 0.73f + 1.3f) * FMath::Sin(I0 * 0.191f) * FMath::Sin(I0 * 0.047f + 0.5f);
+	const float Bump = BumpAt(I0);
 	const float Vc = (T.WY[W(I0 - 6)] - 2 * T.WY[I0] + T.WY[W(I0 + 6)]) / 144.f;
 	const float Nz = FMath::Clamp(1.f + V * V * Vc / Grav, 0.45f, 1.6f);
-	// réglages : suspension ferme et voiture basse sentent les vibreurs et les bosses, une voiture basse et souple talonne
+	// réglages : suspension ferme et voiture basse sentent les vibreurs et les bosses (surtout en ville), une voiture basse
+	// et souple talonne à haute vitesse et dans les compressions (adhérence perdue, rebonds en ligne droite)
 	const FGPMSetupFx& Fx = SetupFx;
-	const float Bottoming = 1.f - 0.15f * Fx.Bottom * FMath::Abs(Bump) * FMath::Clamp((V - 55.f) / 25.f, 0.f, 1.f);
-	const float Grip = GroundGrip * (bKerb ? 0.9f * Fx.Kerb : 1.f) * (1.f + 0.03f * Fx.Bump * Bump * FMath::Min(1.f, V / 60.f)) * Bottoming;
+	const float Bottoming = Fx.Bottoming(FMath::Max(0.f, V), Nz, FMath::Abs(Bump), T.Bumpy);
+	const float Grip = GroundGrip * (bKerb ? 0.9f * Fx.Kerb : 1.f) * (1.f + 0.03f * Fx.Bump * Bump * FMath::Min(1.f, V / 60.f))
+		* (1.f - 0.04f * Fx.Stiff * FMath::Abs(Bump) * T.Bumpy) * Bottoming;
 	bBoostOn = bBoost && Ers > 0.f && Throttle > 0.5f && V > 5.f;
 	const float VTopNow = (bBoostOn ? 1.f + ErsTopK : 1.f) * VTop * Perf * UpVTop * Fx.VTop * PowerMul * (1.f - 0.02f * Dmg) * (bRwOff ? 1.03f : 1.f) * (Ground == 2 ? 0.4f : 1.f) * (1.f + 0.07f * Slipstream);
 
@@ -406,11 +414,13 @@ void AGPMCar::Step(float Dt)
 	const float MuB = Mu * UpMu * Grip * GripMul / (1.f + (Mass - 1.f) * 0.25f);
 	const float RollF = FMath::Min(1.f, FMath::Abs(Ay) / 45.f);
 	// aileron abîmé : moins d'appui sur l'essieu concerné (avant → sous-virage, arrière → survirage)
-	const float CapF = FMath::Max(0.5f, MuB * Fx.MuF * (Grav * Nz * FMath::Pow(1 + Lt, 0.85f) + Aero * Fx.KdF * DmgKd) * (1 - 0.05f * RollF * RollF));
-	const float CapR = FMath::Max(0.5f, MuB * Fx.MuR * (Grav * Nz * FMath::Pow(1 - Lt, 0.85f) + Aero * Fx.KdR * RwKd) * (1 - 0.05f * RollF * RollF));
+	const float CapF = FMath::Max(0.5f, MuB * Fx.MuF * (Grav * Nz * Fx.MechF * FMath::Pow(1 + Lt, 0.85f) + Aero * Fx.KdF * DmgKd) * (1 - 0.05f * RollF * RollF));
+	const float CapR = FMath::Max(0.5f, MuB * Fx.MuR * (Grav * Nz * Fx.MechR * FMath::Pow(1 - Lt, 0.85f) + Aero * Fx.KdR * RwKd) * (1 - 0.05f * RollF * RollF));
+	// au freinage, les quatre roues travaillent : adhérence mécanique et appui moyens des deux essieux (= CapF pour les IA)
+	const float CapB = FMath::Max(0.5f, MuB * Fx.MuF * (Grav * Nz * 0.5f * (Fx.MechF + Fx.MechR) * FMath::Pow(1 + Lt, 0.85f) + Aero * DmgKd * 0.5f * (Fx.KdF + Fx.KdR)) * (1 - 0.05f * RollF * RollF));
 	// répartition de freinage : trop à l'avant, les roues avant bloquent plus tôt et la voiture tourne moins bien ;
 	// trop à l'arrière, elle pivote mieux mais l'arrière se dérobe
-	const float BiasD = Fx.Bias - Fx.BiasIdeal;
+	const float BiasD = Fx.Bias - Fx.BiasIdeal - Fx.BiasV * (FMath::Max(0.f, V) / 80.f - 0.5f);
 	const float BiasK = 1.f - (BiasD > 0.f ? 1.6f * BiasD : -1.f * BiasD);
 
 	// longitudinal
@@ -421,9 +431,12 @@ void AGPMCar::Step(float Dt)
 	else if (Throttle > 0)
 	{
 		float Ad = (bBoostOn ? 1.f + ErsAccK : 1.f) * Throttle * Acc * Perf * UpAcc * Fx.Acc * AccMul / Mass * (1 - FMath::Pow(FMath::Max(V, 0.f) / VTopNow, 2.2f));
+		// rupteur du dernier rapport (boîte trop courte : la voiture plafonne, même dans l'aspiration) ; voiture qui talonne : rebonds
+		if (Fx.Gear < 5.f) Ad *= FMath::Clamp((VTop * Perf * UpVTop * Fx.Gear - V) / 1.5f, 0.f, 1.f);
+		Ad *= FMath::Max(0.f, 1.f - 4.f * (1.f - Bottoming));
 		const float Uy = FMath::Min(0.95f, FMath::Abs(Ay) / CapR);
 		// différentiel bloqué : meilleure motricité en sortie de virage lent
-		const float Room = FMath::Max(CapR * 0.2f, CapR * 0.65f * Fx.MuLong * (0.92f + 0.16f * Fx.Diff) * FMath::Sqrt(1 - Uy * Uy));
+		const float Room = FMath::Max(CapR * 0.2f, CapR * 0.65f * Fx.MuLong * (0.88f + 0.24f * Fx.Diff) * FMath::Sqrt(1 - Uy * Uy));
 		if (Ad > Room)
 		{
 			if (Assist.bTC) { Ad = Room * 0.95f; bTcOn = true; }
@@ -437,7 +450,7 @@ void AGPMCar::Step(float Dt)
 		if (V > 0.3f)
 		{
 			float Ab = Brake * (Brake0 + BrakeK * V * V) * UpBrake * Fx.BrakeP / FMath::Sqrt(Mass);
-			const float Lim = 1.1f * CapF * Fx.MuLong * BiasK, Uy = FMath::Min(0.95f, FMath::Abs(Ay) / CapF);
+			const float Lim = 1.1f * CapB * Fx.MuLong * BiasK, Uy = FMath::Min(0.95f, FMath::Abs(Ay) / CapF);
 			const float Room = Lim * FMath::Sqrt(1 - Uy * Uy);
 			if (Ab > Room)
 			{

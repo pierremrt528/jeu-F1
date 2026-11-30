@@ -57,12 +57,13 @@ TSharedRef<SWidget> FGPMUI::TuningScreen(AGPMGameMode* GM)
 	const FGPMCarSetup& Adv = GM->Advice();
 	const int32 Row = FMath::Clamp(GM->SetupRow, 0, FGPMCarSetup::Num - 1);
 
-	// tour estimé : tour de référence × écart du tour simulé avec la voiture de base
-	const float Neutral = FMath::Max(1.f, GM->SetupLap(FGPMCarSetup()));
-	const float Base = GM->BaseLap() * 0.985f;
-	const float Mine = Base * GM->SetupLap(S) / Neutral, Best = Base * GM->SetupLap(Adv) / Neutral;
+	// tour estimé : tour de référence × écart du tour simulé avec le conseil de l'ingénieur (qui vaut 1,4 % sur la voiture de base)
+	const float Best = GM->BaseLap() * 0.985f * 0.986f;
+	const float Mine = Best * GM->SetupLap(S) / FMath::Max(1.f, GM->SetupLap(Adv));
 	const float Delta = Mine - Best;
-	const float Pointe = Me ? AGPMCar::VTop * Me->Perf * Me->UpVTop * S.Fx().VTop * 3.6f : 0.f;
+	// vitesse de pointe : traînée des ailerons, ou rupteur du dernier rapport si la boîte est trop courte
+	const FGPMSetupFx SFx = S.Fx();
+	const float Pointe = Me ? AGPMCar::VTop * Me->Perf * Me->UpVTop * FMath::Min(SFx.VTop, SFx.Gear) * 3.6f : 0.f;
 	const float Bal = GM->SetupBalance(S);
 	const FString BalTxt = Bal < -0.015f ? TEXT("Sous-vireuse") : Bal > 0.015f ? TEXT("Survireuse") : TEXT("Neutre");
 	const FLinearColor BalCol = FMath::Abs(Bal) > 0.04f ? CBad : FMath::Abs(Bal) > 0.015f ? CGold : CGood;

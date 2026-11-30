@@ -208,6 +208,7 @@ const FGPMTrackData* UGPMDataSubsystem::GetTrack(const FString& Id)
 		if ((*Pit)->TryGetNumberField(TEXT("x1"), D)) T.PitX1 = int32(D);
 	}
 	O->TryGetBoolField(TEXT("street"), T.bStreet);
+	T.Bumpy = T.bStreet ? 1.f : T.Type.Contains(TEXT("rbain")) ? 0.8f : 0.35f;
 	if (const TArray<TSharedPtr<FJsonValue>>* Tun = nullptr; O->TryGetArrayField(TEXT("tunnel"), Tun) && Tun->Num() == 2)
 	{
 		T.TunK0 = int32((*Tun)[0]->AsNumber()); T.TunK1 = int32((*Tun)[1]->AsNumber());

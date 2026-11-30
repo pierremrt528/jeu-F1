@@ -60,6 +60,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "GPM") int32 Gear() const;
 	/** Régime moteur (tr/min) d'après la vitesse et le rapport, pour le son et le compte-tours. */
 	float Rpm() const;
+	/** Vitesse où le dernier rapport atteint le rupteur (étagement de la boîte du joueur ; IA : vitesse de pointe de base). */
+	float GearTop() const;
+	/** Bosse de la piste au point i (−1 … 1), la même pour la physique et le tour simulé des réglages. */
+	static float BumpAt(int32 i) { return FMath::Sin(i * 0.73f + 1.3f) * FMath::Sin(i * 0.191f) * FMath::Sin(i * 0.047f + 0.5f); }
 	/** Caméra suivante : arrière → T-cam (au-dessus de la tête du pilote) → cockpit → arrière. */
 	UFUNCTION(BlueprintCallable, Category = "GPM") void ToggleCamera();
 	/** 0 arrière, 1 T-cam, 2 cockpit. */
