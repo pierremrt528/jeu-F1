@@ -38,6 +38,8 @@ public:
 
 private:
 	void BuildTerrain();
+	void BuildFarLand(const FVector2D& G0, const FVector2D& G1, const FLinearColor& Base, UMaterialInterface* RingMat);
+	void BuildLandWater(const FVector2D& G0, const FVector2D& G1);
 	void BuildTrees();
 	void BuildCity();
 	void BuildStands();
@@ -98,6 +100,36 @@ private:
 	bool bSeaSide = false;
 	float SeaY = 0.f;
 	bool InSea(float Y) const { return bSeaSide && Y < SeaY + 4500.f; }
+
+	// Terrain réel des vrais circuits (GPMCity.cpp LoadLand, tracks/<id>_land.json écrit par unreal/tools/circuits/land.py) :
+	// altitude du sol (cm, même repère que la piste) et classe du sol par sommet (t arbres, s arbustes, g herbe, f cultures,
+	// b bâti, n sol nu, w eau, m marais) ; grille fine (30 m, piste + 1,1 km) et grille lointaine (250 m, ±10 km : horizon)
+	struct FLandGrid
+	{
+		FVector2D O = FVector2D::ZeroVector;
+		float Step = 0.f;
+		int32 NX = 0, NY = 0;
+		TArray<float> H;
+		FString C;
+		bool Inside(float X, float Y) const { return NX > 1 && X >= O.X && Y >= O.Y && X <= O.X + (NX - 1) * Step && Y <= O.Y + (NY - 1) * Step; }
+		float Z(float X, float Y) const
+		{
+			const float LX = FMath::Clamp((X - float(O.X)) / Step, 0.f, NX - 1.001f), LY = FMath::Clamp((Y - float(O.Y)) / Step, 0.f, NY - 1.001f);
+			const int32 IX = FMath::FloorToInt(LX), IY = FMath::FloorToInt(LY);
+			const float AX = LX - IX, AY = LY - IY;
+			return FMath::Lerp(FMath::Lerp(H[IY * NX + IX], H[IY * NX + IX + 1], AX), FMath::Lerp(H[(IY + 1) * NX + IX], H[(IY + 1) * NX + IX + 1], AX), AY);
+		}
+		TCHAR Cls(float X, float Y) const
+		{
+			if (!Inside(X, Y) || C.Len() != NX * NY) return TEXT('g');
+			return C[FMath::RoundToInt((Y - float(O.Y)) / Step) * NX + FMath::RoundToInt((X - float(O.X)) / Step)];
+		}
+	};
+	FLandGrid Land, FarLand;
+	bool bLand = false;
+	float LandTrees = 0.f, LandBuilt = 0.f;   // part des arbres et du bâti à moins de ~400 m de la piste
+	void LoadLand();
+	bool InLandWater(float X, float Y) const { return bLand && Land.Cls(X, Y) == TEXT('w'); }
 
 	// Décor sur mesure (GPMCity.cpp, tracks/<id>_deco.json) : port et mer, coteau, rocher, immeubles le long des rues,
 	// yachts, monuments, tribunes, piscine, palmiers, lampadaires et tunnel couvert éclairé

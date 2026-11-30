@@ -14,6 +14,21 @@ namespace
 	float Noise(float X, float Y) { return FMath::Frac(FMath::Sin(X * 12.9898f + Y * 78.233f) * 43758.547f); }
 	int64 CellKey(int32 CX, int32 CY) { return (int64(CX) << 32) ^ int64(uint32(CY)); }
 	constexpr float HashCell = 5000.f;   // 50 m
+
+	// teinte du sol réel selon sa classe (multiplie la photo d'herbe ou de sable) : forêts sombres, cultures blondes, bâti gris
+	FLinearColor LandTint(TCHAR Ch, bool bSand)
+	{
+		switch (Ch)
+		{
+		case TEXT('t'): return bSand ? FLinearColor(0.62f, 0.75f, 0.5f) : FLinearColor(0.58f, 0.7f, 0.52f);
+		case TEXT('s'): return FLinearColor(0.9f, 0.88f, 0.72f);
+		case TEXT('f'): return bSand ? FLinearColor(0.8f, 0.9f, 0.62f) : FLinearColor(1.12f, 1.02f, 0.7f);
+		case TEXT('b'): return bSand ? FLinearColor(0.85f, 0.83f, 0.8f) : FLinearColor(0.82f, 0.8f, 0.74f);
+		case TEXT('w'): return FLinearColor(0.45f, 0.42f, 0.35f);
+		case TEXT('m'): return FLinearColor(0.72f, 0.85f, 0.75f);
+		default: return FLinearColor::White;
+		}
+	}
 }
 
 // Arbres en géométrie fusionnée (formes de scenery.js) : couleurs par sommet (alpha = rugosité du matériau M_GPM_Lit)
@@ -235,6 +250,7 @@ void AGPMScenery::Build(const FGPMTrackData* InTrack)
 	BaseZ -= 60.f;
 	LoadDecor();
 	LoadDeco();
+	LoadLand();
 	BuildTerrain();
 	BuildTrees();
 	if (!bDeco) BuildCity();   // décor sur mesure : immeubles placés rue par rue (BuildDeco)
@@ -301,6 +317,8 @@ void AGPMScenery::BuildTerrain()
 	GX = FMath::CeilToInt(Size.X / Cell) + 1; GY = FMath::CeilToInt(Size.Y / Cell) + 1;
 	Origin = FVector2D(B.Min.X - Margin, B.Min.Y - Margin);
 	Heights.SetNum(GX * GY);
+	TArray<float> DNear;   // distance à la piste de chaque sommet (cm, 1e12 au-delà de ~200 m)
+	DNear.SetNum(GX * GY);
 	const float Near = (Track->Width / 2.f + 14.f) * 100.f;
 	for (int32 j = 0; j < GY; ++j)
 		for (int32 i = 0; i < GX; ++i)
@@ -328,12 +346,20 @@ void AGPMScenery::BuildTerrain()
 				Hh += DecoLift(X, Y) * FMath::Clamp((DMin - 3500.f) / 9000.f, 0.f, 1.f);
 				if (InWater(X, Y)) Hh = FMath::Min(Hh, WaterZ - 450.f);
 			}
+			if (bLand)
+			{
+				// vrai sol (land.py) au-delà de 40 m de la piste, raccordé au remblai de la piste jusqu'à 160 m ; lacs et mer
+				const float Real = Land.Z(X, Y) - 30.f;
+				Hh = FMath::Lerp(SW > 0 ? float(SA / SW) - 60.f : Real, Real, FMath::Clamp((DMin - 4000.f) / 12000.f, 0.f, 1.f));
+				if (DMin > Near && Land.Cls(X, Y) == TEXT('w')) Hh = FMath::Min(Hh, Land.Z(X, Y) - 250.f);
+			}
+			DNear[j * GX + i] = DMin;
 			Heights[j * GX + i] = FMath::Min(Hh, Cap);
 		}
 
 	const FGPMTheme& Th = Track->Theme;
 	// mer au sud du circuit (seaZ = minZ − 140 m du jeu web) : plage plate au bord, puis le sol plonge sous l'eau
-	bSeaSide = Th.bSea && !bDeco;   // décor sur mesure : port et mer dessinés par BuildDeco
+	bSeaSide = Th.bSea && !bDeco && !bLand;   // décor sur mesure : port et mer dessinés par BuildDeco ; terrain réel : vraie eau
 	SeaY = float(B.Min.Y) - 14000.f;
 	if (bSeaSide)
 		for (int32 j = 0; j < GY; ++j)
@@ -354,7 +380,8 @@ void AGPMScenery::BuildTerrain()
 	const FLinearColor Base = TerrainArt ? FLinearColor(0.85f, 0.85f, 0.85f) : Th.Surface == TEXT("sand") ? FLinearColor(0.42f, 0.32f, 0.17f)
 		: Th.Surface == TEXT("concrete") ? FLinearColor(0.16f, 0.2f, 0.1f) : FLinearColor(0.14f, 0.3f, 0.08f);
 	Terrain->ClearAllMeshSections();
-	TArray<FVector> V, N; TArray<FLinearColor> Col; TArray<int32> I;
+	const bool bSandMain = Th.Surface == TEXT("sand");
+	TArray<FVector> V, N; TArray<FLinearColor> Col; TArray<int32> I, IBuilt, IOther;
 	V.Reserve(GX * GY); N.Reserve(GX * GY); Col.Reserve(GX * GY);
 	for (int32 j = 0; j < GY; ++j)
 		for (int32 i = 0; i < GX; ++i)
@@ -364,26 +391,57 @@ void AGPMScenery::BuildTerrain()
 			V.Add(FVector(X, Y, Hc(i, j)));
 			N.Add(FVector(Hc(i - 1, j) - Hc(i + 1, j), Hc(i, j - 1) - Hc(i, j + 1), 2.f * Cell).GetSafeNormal());
 			const float Nz = Noise(i * 0.37f, j * 0.53f), Big = Noise(FMath::FloorToFloat(i / 6.f), FMath::FloorToFloat(j / 6.f));
-			Col.Add(Base * (0.82f + 0.22f * Nz + 0.16f * Big));
+			Col.Add(Base * (0.82f + 0.22f * Nz + 0.16f * Big) * (bLand ? LandTint(Land.Cls(X, Y), bSandMain) : FLinearColor::White));
 		}
 	for (int32 j = 0; j + 1 < GY; ++j)
 		for (int32 i = 0; i + 1 < GX; ++i)
 		{
 			const int32 A = j * GX + i, Bq = A + 1, C = A + GX, D = C + 1;
-			I.Append({ A, Bq, C, Bq, D, C });
+			// terrain réel : béton (bâti près de la piste : paddock, parkings) ou l'autre sol (sable en pays vert, herbe au désert)
+			TArray<int32>* Dst = &I;
+			if (bLand)
+			{
+				const TCHAR Ch = Land.Cls(Origin.X + (i + 0.5f) * Cell, Origin.Y + (j + 0.5f) * Cell);
+				if (Ch == TEXT('b') && DNear[A] < 25000.f) Dst = &IBuilt;
+				else if (bSandMain ? (Ch == TEXT('g') || Ch == TEXT('f') || Ch == TEXT('t') || Ch == TEXT('m')) : Ch == TEXT('n')) Dst = &IOther;
+			}
+			Dst->Append({ A, Bq, C, Bq, D, C });
 		}
 	// faces vers le haut (normale de face Unreal = −(B−A)×(C−A))
-	for (int32 k = 0; k + 2 < I.Num(); k += 3)
-		if (FVector::CrossProduct(V[I[k + 1]] - V[I[k]], V[I[k + 2]] - V[I[k]]).Z > 0.f) Swap(I[k + 1], I[k + 2]);
+	auto FaceUp = [&V](TArray<int32>& L)
+	{
+		for (int32 k = 0; k + 2 < L.Num(); k += 3)
+			if (FVector::CrossProduct(V[L[k + 1]] - V[L[k]], V[L[k + 2]] - V[L[k]]).Z > 0.f) Swap(L[k + 1], L[k + 2]);
+	};
+	FaceUp(I); FaceUp(IBuilt); FaceUp(IOther);
 	Terrain->CreateMeshSection_LinearColor(0, V, I, N, TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
 	if (TerrainArt) Terrain->SetMaterial(0, TerrainArt);
 	else if (VertexMat) Terrain->SetMaterial(0, VertexMat);
+	if (IBuilt.Num())
+	{
+		Terrain->CreateMeshSection_LinearColor(4, V, IBuilt, N, TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
+		UMaterialInstanceDynamic* PaveArt = GPMArt::Surface(TEXT("concrete"), 8.f, this);
+		Terrain->SetMaterial(4, PaveArt ? static_cast<UMaterialInterface*>(PaveArt) : VertexMat.Get());
+	}
+	if (IOther.Num())
+	{
+		Terrain->CreateMeshSection_LinearColor(5, V, IOther, N, TArray<FVector2D>(), Col, TArray<FProcMeshTangent>(), false);
+		UMaterialInstanceDynamic* OtherArt = GPMArt::Surface(bSandMain ? FString(TEXT("grass")) : FString(TEXT("sand")), 30.f, this);
+		Terrain->SetMaterial(5, OtherArt ? static_cast<UMaterialInterface*>(OtherArt) : VertexMat.Get());
+	}
 
 	// Sol jusqu'à l'horizon : anneau plat de 9 km autour de la grille, noyé dans le brouillard bien avant sa coupure
 	// (12 km, au-delà commencent le ciel et les montagnes). 30 cm sous le bord de la grille : pas de raccord visible.
 	const FVector2D G0 = Origin, G1 = Origin + FVector2D((GX - 1) * Cell, (GY - 1) * Cell);
 	const FVector2D Mid2 = (G0 + G1) / 2, Ext = (G1 - G0) / 2;
 	const float ROut = FMath::Max(900000.f, float(Ext.Size()) + 100000.f);
+	if (bLand && FarLand.NX > 1)
+	{
+		// terrain réel : vrai horizon (collines, montagnes, forêts, villes) au lieu de l'anneau plat, puis lacs, fleuves et mer
+		BuildFarLand(G0, G1, Base, RingArt ? static_cast<UMaterialInterface*>(RingArt) : VertexMat.Get());
+		BuildLandWater(G0, G1);
+	}
+	else
 	{
 		const int32 S = 48;
 		TArray<FVector> SV, SN; TArray<FLinearColor> SC; TArray<int32> SI;
@@ -465,12 +523,103 @@ void AGPMScenery::BuildTerrain()
 	}
 }
 
+// Horizon réel (grille lointaine de land.py, 250 m, ±10 km) : collines, montagnes, forêts et villes ; sous le terrain fin là où
+// celui-ci existe (3 m plus bas), raccordé à la grille fine (30 m) entre les deux
+void AGPMScenery::BuildFarLand(const FVector2D& G0, const FVector2D& G1, const FLinearColor& Base, UMaterialInterface* RingMat)
+{
+	const bool bSandFar = Track->Theme.Surface == TEXT("sand");
+	const int32 FNX = FarLand.NX, FNY = FarLand.NY;
+	const bool bCls = FarLand.C.Len() == FarLand.H.Num();
+	TArray<FVector> FV, FN; TArray<FLinearColor> FC; TArray<int32> FI;
+	FV.Reserve(FNX * FNY); FN.Reserve(FNX * FNY); FC.Reserve(FNX * FNY);
+	auto InFine = [&](float X, float Y) { return X > G0.X + Cell && X < G1.X - Cell && Y > G0.Y + Cell && Y < G1.Y - Cell; };
+	for (int32 j = 0; j < FNY; ++j)
+		for (int32 i = 0; i < FNX; ++i)
+		{
+			const float X = FarLand.O.X + i * FarLand.Step, Y = FarLand.O.Y + j * FarLand.Step;
+			const int32 K = j * FNX + i;
+			const TCHAR Ch = bCls ? FarLand.C[K] : TEXT('g');
+			float Zf = FarLand.H[K] - 30.f;
+			if (InFine(X, Y)) Zf = GroundZ(X, Y) - 300.f;
+			else if (Land.Inside(X, Y)) Zf = Land.Z(X, Y) - 30.f;
+			if (Ch == TEXT('w') && !InFine(X, Y)) Zf = FMath::Min(Zf, FarLand.H[K] - 300.f);
+			FV.Add(FVector(X, Y, Zf));
+			FC.Add(Base * 0.92f * LandTint(Ch, bSandFar) * (0.9f + 0.2f * Noise(i * 0.71f, j * 0.93f)));
+		}
+	for (int32 j = 0; j < FNY; ++j)
+		for (int32 i = 0; i < FNX; ++i)
+		{
+			auto Zat = [&](int32 a, int32 b) { return float(FV[FMath::Clamp(b, 0, FNY - 1) * FNX + FMath::Clamp(a, 0, FNX - 1)].Z); };
+			FN.Add(FVector(Zat(i - 1, j) - Zat(i + 1, j), Zat(i, j - 1) - Zat(i, j + 1), 2.f * FarLand.Step).GetSafeNormal());
+		}
+	for (int32 j = 0; j + 1 < FNY; ++j)
+		for (int32 i = 0; i + 1 < FNX; ++i)
+		{
+			const int32 A = j * FNX + i;
+			FI.Append({ A, A + 1, A + FNX, A + 1, A + FNX + 1, A + FNX });
+		}
+	for (int32 k = 0; k + 2 < FI.Num(); k += 3)
+		if (FVector::CrossProduct(FV[FI[k + 1]] - FV[FI[k]], FV[FI[k + 2]] - FV[FI[k]]).Z > 0.f) Swap(FI[k + 1], FI[k + 2]);
+	Terrain->CreateMeshSection_LinearColor(1, FV, FI, FN, TArray<FVector2D>(), FC, TArray<FProcMeshTangent>(), false);
+	Terrain->SetMaterial(1, RingMat ? RingMat : VertexMat.Get());
+}
+
+// Lacs, fleuves, marinas et mer du terrain réel : une dalle d'eau par case (niveau de son étendue d'eau, land.py), grille fine
+// dans le terrain fin, grille lointaine au-delà ; jamais à moins de 10 m du bord de la piste
+void AGPMScenery::BuildLandWater(const FVector2D& G0, const FVector2D& G1)
+{
+	TArray<FVector> WV, WN; TArray<FLinearColor> WC; TArray<int32> WI;
+	auto Quad = [&](float CX, float CY, float Half, float Zw)
+	{
+		const int32 B0 = WV.Num();
+		WV.Add(FVector(CX - Half, CY - Half, Zw)); WV.Add(FVector(CX + Half, CY - Half, Zw));
+		WV.Add(FVector(CX - Half, CY + Half, Zw)); WV.Add(FVector(CX + Half, CY + Half, Zw));
+		WI.Append({ B0, B0 + 2, B0 + 1, B0 + 1, B0 + 2, B0 + 3 });
+	};
+	auto InGrid = [&](float X, float Y) { return X >= G0.X && X <= G1.X && Y >= G0.Y && Y <= G1.Y; };
+	const float MinGap = Track->Width / 2.f + 10.f + Land.Step / 200.f;   // m
+	if (Land.C.Len() == Land.H.Num())
+		for (int32 j = 0; j < Land.NY; ++j)
+			for (int32 i = 0; i < Land.NX; ++i)
+			{
+				const int32 K = j * Land.NX + i;
+				const float X = Land.O.X + i * Land.Step, Y = Land.O.Y + j * Land.Step;
+				if (Land.C[K] != TEXT('w') || !InGrid(X, Y) || NearTrack(X, Y) < MinGap) continue;
+				Quad(X, Y, Land.Step * 0.5f + 20.f, Land.H[K]);
+			}
+	if (FarLand.C.Len() == FarLand.H.Num())
+		for (int32 j = 0; j < FarLand.NY; ++j)
+			for (int32 i = 0; i < FarLand.NX; ++i)
+			{
+				const int32 K = j * FarLand.NX + i;
+				const float X = FarLand.O.X + i * FarLand.Step, Y = FarLand.O.Y + j * FarLand.Step;
+				if (FarLand.C[K] != TEXT('w') || InGrid(X, Y)) continue;
+				Quad(X, Y, FarLand.Step * 0.5f + 50.f, FarLand.H[K] - 30.f);
+			}
+	if (WV.Num() == 0) return;
+	WN.Init(FVector::UpVector, WV.Num());
+	WC.Init(FLinearColor(0.012f, 0.075f, 0.17f, 0.09f), WV.Num());   // bleu profond très lisse (alpha = rugosité)
+	for (int32 k = 0; k + 2 < WI.Num(); k += 3)
+		if (FVector::CrossProduct(WV[WI[k + 1]] - WV[WI[k]], WV[WI[k + 2]] - WV[WI[k]]).Z > 0.f) Swap(WI[k + 1], WI[k + 2]);
+	Terrain->CreateMeshSection_LinearColor(6, WV, WI, WN, TArray<FVector2D>(), WC, TArray<FProcMeshTangent>(), false);
+	UMaterialInstanceDynamic* LakeM = GPMArt::Make(TEXT("M_GPM_Lit"), this);
+	if (LakeM)
+	{
+		LakeM->SetScalarParameterValue(TEXT("Rough"), 1.f);
+		LakeM->SetScalarParameterValue(TEXT("Metal"), 0.25f);
+		LakeM->SetScalarParameterValue(TEXT("Spec"), 0.6f);
+	}
+	Terrain->SetMaterial(6, LakeM ? static_cast<UMaterialInterface*>(LakeM) : VertexMat.Get());
+	UE_LOG(LogGPM, Log, TEXT("Terrain réel : %d dalles d'eau"), WV.Num() / 4);
+}
+
 void AGPMScenery::BuildTrees()
 {
 	for (UProceduralMeshComponent* F : Foliage) if (F) F->DestroyComponent();
 	Foliage.Reset();
 	const FGPMTheme& Th = Track->Theme;
-	const int32 Want = FMath::Min(Th.Trees, 2600);
+	// terrain réel : autant d'arbres que de forêt autour de la piste (Forêt Rouge, Alpages…), posés là où sont les vrais bois
+	const int32 Want = FMath::Min(bLand ? FMath::Max(Th.Trees, FMath::RoundToInt(3200.f * LandTrees)) : Th.Trees, 2600);
 	if (Want <= 0) return;
 	const int32 N = Track->Points.Num();
 	FRandomStream Rnd(Track->Id.Len() * 7919 + N);
@@ -539,14 +688,14 @@ void AGPMScenery::BuildTrees()
 		Plant(FVector(Tr.X, Tr.Y, GroundZ(Tr.X, Tr.Y) - 20.f), Kn, Tr.W, Noise(Tr.X * 0.013f, Tr.Y * 0.017f) * 2.f * PI);
 		++Placed;
 	}
-	for (int32 Try = 0; DecoTrees.Num() == 0 && Try < Want * 3 && Placed < Want; ++Try)
+	for (int32 Try = 0; DecoTrees.Num() == 0 && Try < Want * (bLand ? 14 : 3) && Placed < Want; ++Try)
 	{
 		// bosquet de 1 à 7 arbres de la même espèce (ou presque), avec des clairières entre les bosquets
 		const int32 i = Rnd.RandRange(0, N - 1);
 		const float Side = Rnd.FRand() < 0.5f ? -1.f : 1.f;
 		const float Half = Track->Width / 2.f;
 		const float Wall = Side < 0 ? (Track->WallLeft.IsValidIndex(i) ? Track->WallLeft[i] : Half + 9.f) : (Track->WallRight.IsValidIndex(i) ? Track->WallRight[i] : Half + 9.f);
-		const float Dist = Wall + 12.f + FMath::Pow(Rnd.FRand(), 1.5f) * 260.f;
+		const float Dist = Wall + 12.f + FMath::Pow(Rnd.FRand(), 1.5f) * (bLand ? 420.f : 260.f);
 		const FVector Rt(-Track->TZ[i], Track->TX[i], 0.f);   // droite (lat > 0) en repère Unreal
 		const FVector C0 = Track->Points[i] + Rt * Side * Dist * 100.f;
 		const int32 Clump = 1 + Rnd.RandRange(0, 6);
@@ -568,6 +717,13 @@ void AGPMScenery::BuildTrees()
 				if (FMath::Min(Near, N - Near) < 200 && Dm < 75.f) continue;        // stands, voie des stands et tribunes
 			}
 			if (InSea(P.Y)) continue;
+			if (bLand)
+			{
+				// vrais bois (WorldCover) ; quelques arbres isolés dans les prés, aucun dans l'eau ni sur le bâti
+				const TCHAR Ch = Land.Cls(P.X, P.Y);
+				const float Keep = Ch == TEXT('t') ? 1.f : (Ch == TEXT('s') || Ch == TEXT('m')) ? 0.35f : (Ch == TEXT('w') || Ch == TEXT('b')) ? 0.f : 0.04f;
+				if (Rnd.FRand() >= Keep) continue;
+			}
 			const float Z = GroundZ(P.X, P.Y);
 			const float Sc = 0.75f + Rnd.FRand() * 0.7f;   // taille (le jeu web : 0,75 à 1,45)
 			const float Yaw = Rnd.FRand() * 2.f * PI;
@@ -604,7 +760,8 @@ void AGPMScenery::BuildTrees()
 void AGPMScenery::BuildCity()
 {
 	const FGPMTheme& Th = Track->Theme;
-	const int32 Want = FMath::Min(Th.City, 500);
+	// terrain réel : immeubles sur les vrais quartiers bâtis (WorldCover), autant que la ville autour de la piste
+	const int32 Want = FMath::Min(bLand ? FMath::Max(Th.City, FMath::RoundToInt(700.f * LandBuilt)) : Th.City, 500);
 	if (Want <= 0) return;
 	// immeubles : bétons clairs, pierre beige, façades sombres ; bandeaux vitrés à chaque étage
 	UHierarchicalInstancedStaticMeshComponent* L[3] = {
@@ -614,18 +771,22 @@ void AGPMScenery::BuildCity()
 	const int32 N = Track->Points.Num();
 	FRandomStream Rnd(N * 31 + 7);
 	int32 Placed = 0;
-	for (int32 Try = 0; Try < Want * 8 && Placed < Want; ++Try)
+	for (int32 Try = 0; Try < Want * (bLand ? 24 : 8) && Placed < Want; ++Try)
 	{
 		const int32 i = Rnd.RandRange(0, N - 1);
 		const float Side = Rnd.FRand() < 0.5f ? -1.f : 1.f;
 		const float Fp = 14.f + Rnd.FRand() * 26.f;                 // emprise (m)
-		const float Dist = Track->Width / 2.f + 30.f + Fp / 2 + FMath::Pow(Rnd.FRand(), 1.3f) * 380.f;
+		const float Dist = Track->Width / 2.f + 30.f + Fp / 2 + FMath::Pow(Rnd.FRand(), 1.3f) * (bLand ? 560.f : 380.f);
 		const int32 PK = Track->PitK(i);
 		if (Side > 0 && PK > Track->PitE0 - 20 && PK < Track->PitX1 + 20 && Dist < Track->PitLat + 40.f) continue;
 		const FVector Rt(-Track->TZ[i], Track->TX[i], 0.f);
 		const FVector P = Track->Points[i] + Rt * Side * Dist * 100.f;
 		if (NearTrack(P.X, P.Y) < Track->Width / 2.f + 18.f + Fp / 2 || InSea(P.Y - Fp * 50.f)) continue;
-		const float Hm = FMath::Lerp(Th.CityHMin, Th.CityHMax, FMath::Pow(Rnd.FRand(), 2.f));
+		// terrain réel : seulement sur le bâti, loin des dégagements (à 90 m de la piste hors circuit urbain), pas au bord de l'eau
+		if (bLand && (Land.Cls(P.X, P.Y) != TEXT('b') || InLandWater(P.X + Fp * 50.f, P.Y) || InLandWater(P.X - Fp * 50.f, P.Y)
+			|| InLandWater(P.X, P.Y + Fp * 50.f) || InLandWater(P.X, P.Y - Fp * 50.f)
+			|| (!Track->bStreet && NearTrack(P.X, P.Y) < Track->Width / 2.f + 90.f))) continue;
+		const float Hm = (Th.City <= 0 || Th.CityHMax < 6.f) ? 6.f + Rnd.FRand() * 9.f : FMath::Lerp(Th.CityHMin, Th.CityHMax, FMath::Pow(Rnd.FRand(), 2.f));
 		if (HasDecor(TEXT("imm-verre-16")))
 		{
 			// immeuble Blender : style selon la hauteur, variante au nombre d'étages le plus proche (scenery.js)

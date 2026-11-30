@@ -92,6 +92,53 @@ namespace GPMCityGeo
 	}
 }
 
+// Terrain réel des vrais circuits (unreal/tools/circuits/land.py) : grille fine (sol, arbres, bâti, eau) et grille lointaine
+// (collines et montagnes de l'horizon), altitudes en dm dans le repère de la piste
+void AGPMScenery::LoadLand()
+{
+	bLand = false; Land = FLandGrid(); FarLand = FLandGrid(); LandTrees = LandBuilt = 0.f;
+	if (!Track || bDeco) return;
+	UGameInstance* LandGI = GetGameInstance();
+	UGPMDataSubsystem* LandData = LandGI ? LandGI->GetSubsystem<UGPMDataSubsystem>() : nullptr;
+	if (!LandData) return;
+	const FString LandFile = FString::Printf(TEXT("tracks/%s_land"), *Track->Id);
+	auto ReadGrid = [](const TSharedPtr<FJsonValue>& Jv, FLandGrid& G) -> bool
+	{
+		if (!Jv.IsValid() || Jv->Type != EJson::Object) return false;
+		const TSharedPtr<FJsonObject> Ob = Jv->AsObject();
+		double X0 = 0, Z0 = 0, St = 0, Nx = 0, Nz = 0;
+		const TArray<TSharedPtr<FJsonValue>>* Hs = nullptr;
+		if (!Ob.IsValid() || !Ob->TryGetNumberField(TEXT("x0"), X0) || !Ob->TryGetNumberField(TEXT("z0"), Z0) || !Ob->TryGetNumberField(TEXT("cell"), St)
+			|| !Ob->TryGetNumberField(TEXT("nx"), Nx) || !Ob->TryGetNumberField(TEXT("nz"), Nz) || !Ob->TryGetArrayField(TEXT("h"), Hs) || !Hs) return false;
+		const int32 Cnt = int32(Nx) * int32(Nz);
+		if (Nx < 2 || Nz < 2 || St <= 0 || Hs->Num() != Cnt) return false;
+		G.O = FVector2D(X0 * 100.0, Z0 * 100.0); G.Step = float(St) * 100.f; G.NX = int32(Nx); G.NY = int32(Nz);
+		G.H.SetNumUninitialized(Cnt);
+		for (int32 k = 0; k < Cnt; ++k) G.H[k] = float((*Hs)[k]->AsNumber()) * 10.f;   // dm -> cm
+		if (!Ob->TryGetStringField(TEXT("c"), G.C) || G.C.Len() != Cnt) G.C.Reset();
+		return true;
+	};
+	if (!ReadGrid(LandData->GetRaw(LandFile, TEXT("fine")), Land)) { Land = FLandGrid(); return; }
+	if (!ReadGrid(LandData->GetRaw(LandFile, TEXT("far")), FarLand)) FarLand = FLandGrid();
+	bLand = true;
+	// part des arbres et du bâti près de la piste (un point de piste sur 20, jusqu'à 300 m de chaque côté)
+	int32 Tot = 0, NTree = 0, NBuilt = 0;
+	const int32 NP = Track->Points.Num();
+	for (int32 i = 0; i < NP; i += 20)
+		for (int32 s = -6; s <= 6; ++s)
+		{
+			if (s == 0 || !Track->TX.IsValidIndex(i) || !Track->TZ.IsValidIndex(i)) continue;
+			const FVector Q = Track->Points[i] + FVector(-Track->TZ[i], Track->TX[i], 0.f) * (s * 5000.f);
+			const TCHAR Ch = Land.Cls(Q.X, Q.Y);
+			++Tot;
+			if (Ch == TEXT('t')) ++NTree;
+			if (Ch == TEXT('b')) ++NBuilt;
+		}
+	LandTrees = Tot ? float(NTree) / Tot : 0.f;
+	LandBuilt = Tot ? float(NBuilt) / Tot : 0.f;
+	UE_LOG(LogGPM, Log, TEXT("Terrain réel : %d × %d (horizon %d × %d), arbres %.0f %%, bâti %.0f %%"), Land.NX, Land.NY, FarLand.NX, FarLand.NY, LandTrees * 100.f, LandBuilt * 100.f);
+}
+
 TArray<TSharedPtr<FJsonValue>> AGPMScenery::DecoArr(const TCHAR* Key) const
 {
 	UGameInstance* GI = GetGameInstance();

@@ -5,7 +5,7 @@ Traitement (comme unreal/tools/principaute/reel.py) : spline à 1 m, courbure li
 l'excès d'un virage est étalé sur ses voisins), boucle refermée, longueur officielle, relief d'après des repères
 (fraction du tour, altitude en m, valeurs approchées), pont au croisement d'un tracé en huit.
 Lancer : python3 reels.py  (puis node unreal/tools/export-data.mjs)"""
-import json, math, sys, numpy as np
+import json, math, os, sys, numpy as np
 
 KMAX = 1 / 15.0
 # id du jeu : (source, nom, type, thème, largeur, dégagement, stands, options, relief [(fraction, altitude)])
@@ -67,6 +67,31 @@ def circ(a, b):  # convolution circulaire par un noyau centré b (longueur impai
     return np.real(np.fft.ifft(np.fft.fft(a) * np.fft.fft(k)))
 
 
+LAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../GrandPrixManager/Content/Data/tracks')
+
+
+def load_land(cid):
+    f = os.path.join(LAND, cid + '_land.json')
+    return json.load(open(f)) if os.path.exists(f) else None
+
+
+def grid_at(G, x, z):
+    """Altitude (m) de la grille G (h en dm, sommets x0 + i·cell, z0 + j·cell), bilinéaire."""
+    h = np.array(G['h'], float).reshape(G['nz'], G['nx']) / 10
+    fx = np.clip((np.asarray(x) - G['x0']) / G['cell'], 0, G['nx'] - 1.001); fz = np.clip((np.asarray(z) - G['z0']) / G['cell'], 0, G['nz'] - 1.001)
+    i = fx.astype(int); j = fz.astype(int); tx = fx - i; tz = fz - j
+    return (h[j, i] * (1 - tx) + h[j, i + 1] * tx) * (1 - tz) + (h[j + 1, i] * (1 - tx) + h[j + 1, i + 1] * tx) * tz
+
+
+def profile(X, Z, G, street=False):
+    """Relief le long du tracé : grille (sol sans arbres ni immeubles), ouverture ±12 m (±60 en ville) puis lissage."""
+    a = grid_at(G, X, Z); r = 60 if street else 12
+    pad = np.r_[a[-r:], a, a[:r]]; w = np.lib.stride_tricks.sliding_window_view
+    a = w(pad, 2 * r + 1).min(1); pad = np.r_[a[-r:], a, a[:r]]; a = w(pad, 2 * r + 1).max(1)
+    sg = 50.0 if street else 20.0; t = np.arange(-int(3 * sg), int(3 * sg) + 1); g = np.exp(-0.5 * (t / sg) ** 2)
+    return circ(a, g / g.sum())
+
+
 def build(cid, src, opts, elev):
     S = SRC['circuits'][src]; ll = np.array(S['lonlat'], float); lat0 = math.radians(ll[0, 1])
     mlat = 111132.95 - 559.85 * math.cos(2 * lat0); mlon = 111412.84 * math.cos(lat0) - 93.5 * math.cos(3 * lat0)
@@ -86,9 +111,18 @@ def build(cid, src, opts, elev):
     ex_ = X[-1] + math.sin(hh[-1]) - X[0]; ez_ = Z[-1] + math.cos(hh[-1]) - Z[0]
     f = np.arange(n) / n; X -= ex_ * f; Z -= ez_ * f
     sc = S['length'] / n; X *= sc; Z *= sc; L = S['length']
-    # relief : repères linéaires puis lissés (±40 m)
-    fr = np.arange(n) / n; A = np.interp(fr, [e[0] for e in elev], [e[1] for e in elev])
-    w = np.ones(81) / 81; A = circ(circ(A, w), w)
+    # recalage tracé d'origine (Q, m) -> tracé du jeu (X, Z) : similitude au sens des moindres carrés (pour land.py)
+    T = np.c_[X, Z]; mq = Q.mean(0); mt = T.mean(0); U, Sg, Vt = np.linalg.svd((Q - mq).T @ (T - mt))
+    R = (U @ Vt).T
+    if np.linalg.det(R) < 0: Vt[-1] *= -1; R = (U @ Vt).T
+    s_ = Sg.sum() / ((Q - mq) ** 2).sum(); res = np.sqrt((((s_ * (Q - mq) @ R.T + mt) - T) ** 2).sum(1).mean())
+    geo = {'X': X, 'Z': Z, 'R': R, 's': s_, 'mq': mq, 'mt': mt, 'lon0': ll[0, 0], 'lat0': ll[0, 1], 'mlat': mlat, 'mlon': mlon}
+    # relief : vraie altitude (land.py : Copernicus GLO-30) si la grille existe, sinon repères linéaires puis lissés (±40 m)
+    land = load_land(cid)
+    if land: A = profile(X, Z, land['fine'], opts.get('street'))
+    else:
+        fr = np.arange(n) / n; A = np.interp(fr, [e[0] for e in elev], [e[1] for e in elev])
+        w = np.ones(81) / 81; A = circ(circ(A, w), w)
     # croisement (tracé en huit) : la 2e portion passe dessus, au moins 9 m plus haut
     cross = []
     for i in range(0, n, 3):
@@ -106,8 +140,8 @@ def build(cid, src, opts, elev):
         i = int(s / sc) % n; rr = 1 / max(1e-4, np.abs(k[[(i + q) % n for q in range(-8, 9)]]).max())
         pts.append([round(float(X[i]), 1), round(float(Z[i]), 1), round(float(A[i]), 2)])
         s += max(3.0, min(16.0, rr * 0.25))
-    return pts, {'rmin': round(1 / np.abs(k).max(), 1), 'close': round(math.hypot(ex_, ez_), 1), 'alt': (round(A.min(), 1), round(A.max(), 1)),
-                 'cross': len(cross), 'n': len(pts)}
+    return pts, {'land': bool(land), 'fit': round(float(res), 1), 'rmin': round(1 / np.abs(k).max(), 1), 'close': round(math.hypot(ex_, ez_), 1), 'alt': (round(A.min(), 1), round(A.max(), 1)),
+                 'cross': len(cross), 'n': len(pts)}, geo
 
 
 if __name__ == '__main__':
@@ -116,7 +150,7 @@ if __name__ == '__main__':
              '// points [x, z, altitude] en mètres (x = −est, z = nord), ligne de départ au premier point ; theme = clé de THEMES (data.js).',
              'export const REELS = [']
     for cid, src, name, typ, theme, width, runoff, pit, opts, elev in CFG:
-        pts, info = build(cid, src, opts, elev)
+        pts, info, _ = build(cid, src, opts, elev)
         print(cid, src, info, file=sys.stderr)
         head = {'id': cid, 'pit': pit, 'name': name, 'type': typ, 'width': width, 'runoff': runoff, 'theme': theme, 'real': True}
         if opts.get('street'): head['street'] = True
